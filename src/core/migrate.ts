@@ -2,11 +2,109 @@
 // Each step uses the schema of ITS target version (frozen here), never the current one from store.ts.
 import type { DatabaseSync } from "node:sqlite";
 import { errorMessage, transaction } from "./util.ts";
+import { DEFAULT_BODY, DEFAULT_SUBJECT } from "../mail/template.ts";
 
 type Row = Record<string, string | number | null>;
 
 export function migrateDatabase(db: DatabaseSync): void {
   if (isV11(db)) migrateV11(db);
+  migrateV11Settings(db);
+  addMissingFormGens(db);
+}
+
+// ---- settings (the JSON document in kv 'settings') ----
+
+type Json = Record<string, unknown>;
+
+/** The stored settings if they are a JSON object, else null (none, or nothing a step could work with). */
+function readSettings(db: DatabaseSync): Json | null {
+  const table = db
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'kv'")
+    .get();
+  if (!table) return null; // a fresh database
+  const r = db.prepare("SELECT v FROM kv WHERE k = 'settings'").get() as
+    Row | undefined;
+  if (!r) return null;
+  const s: unknown = JSON.parse(String(r.v));
+  return typeof s === "object" && s !== null && !Array.isArray(s)
+    ? (s as Json)
+    : null;
+}
+
+function writeSettings(db: DatabaseSync, s: Json): void {
+  db.prepare("UPDATE kv SET v = ? WHERE k = 'settings'").run(JSON.stringify(s));
+}
+
+// Settings of 1.1 (one poll) that 1.2 keeps in a form.
+const V11_FORM_KEYS = [
+  "pollId",
+  "pollTitle",
+  "emailVar",
+  "firstNameVar",
+  "lastNameVar",
+  "questions",
+  "subject",
+  "body",
+  "enabled",
+  "sendExisting",
+];
+
+/**
+ * 1.1 settings (one poll at the top level) -> 1.2: that poll becomes one form. The old mail text becomes the
+ * default template, which the form uses, so mails stay the same.
+ */
+function migrateV11Settings(db: DatabaseSync): void {
+  const old = readSettings(db);
+  if (!old || "forms" in old || !V11_FORM_KEYS.some((k) => k in old)) return;
+  const rest: Json = { ...old };
+  for (const k of V11_FORM_KEYS) delete rest[k];
+  const pollId = Number(old.pollId) || 0;
+  writeSettings(db, {
+    ...rest,
+    templates: [
+      {
+        id: 1,
+        name: "Standard",
+        subject: old.subject ?? DEFAULT_SUBJECT,
+        body: old.body ?? DEFAULT_BODY,
+      },
+    ],
+    forms: pollId
+      ? [
+          {
+            pollId,
+            title: old.pollTitle || `Umfrage ${pollId}`,
+            emailVar: old.emailVar ?? "",
+            firstNameVar: old.firstNameVar ?? "",
+            lastNameVar: old.lastNameVar ?? "",
+            questions: old.questions ?? [],
+            templateId: null,
+            enabled: old.enabled ?? false,
+            sendExisting: old.sendExisting ?? false,
+            gen: 0,
+          },
+        ]
+      : [],
+  });
+}
+
+/**
+ * Forms saved by an early 1.2 build have no `gen` (the poller and Settings.isCurrent need one): each such form
+ * gets a fresh generation.
+ */
+function addMissingFormGens(db: DatabaseSync): void {
+  const s = readSettings(db);
+  if (!s || !Array.isArray(s.forms)) return;
+  const forms = s.forms as Json[];
+  if (forms.every((f) => typeof f.gen === "number")) return;
+  let next = Number(s.nextFormGen) || 1;
+  writeSettings(db, {
+    ...s,
+    forms: forms.map((f) =>
+      typeof f.gen === "number" ? f : { ...f, gen: next++ },
+    ),
+    nextFormGen: next,
+  });
 }
 
 /** A 1.1 database: a signups table without poll_id (there was only one poll). */

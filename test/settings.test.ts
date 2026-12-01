@@ -17,6 +17,14 @@ function open() {
   return { path, store: new Store(path) };
 }
 
+/** A database whose settings were saved by an older version; reopening it runs the migrations. */
+function openWithSaved(settings: object) {
+  const { path, store } = open();
+  store.setKv("settings", JSON.stringify(settings));
+  store.close();
+  return { path, store: new Store(path) };
+}
+
 test("returns defaults on a fresh database", () => {
   const s = new Settings(open().store).get();
   assert.deepEqual(s, DEFAULTS);
@@ -128,24 +136,20 @@ test("readiness checks tell what is still missing, globally and per form", () =>
 });
 
 test("1.1 settings with one poll become one form with the saved fields and state; the text becomes the default template", () => {
-  const { path, store } = open();
-  store.setKv(
-    "settings",
-    JSON.stringify({
-      apiKey: "k",
-      pollId: 42,
-      pollTitle: "Sommertreffen",
-      emailVar: "V76",
-      firstNameVar: "V2",
-      lastNameVar: "",
-      questions: [{ id: 1, type: "INPUT" }],
-      subject: "Hallo",
-      body: "<p>x</p>",
-      enabled: true,
-      sendExisting: true,
-      smtpHost: "h",
-    }),
-  );
+  const { path, store } = openWithSaved({
+    apiKey: "k",
+    pollId: 42,
+    pollTitle: "Sommertreffen",
+    emailVar: "V76",
+    firstNameVar: "V2",
+    lastNameVar: "",
+    questions: [{ id: 1, type: "INPUT" }],
+    subject: "Hallo",
+    body: "<p>x</p>",
+    enabled: true,
+    sendExisting: true,
+    smtpHost: "h",
+  });
   const s = new Settings(store).get();
   assert.deepEqual(s.forms, [
     {
@@ -175,12 +179,31 @@ test("1.1 settings with one poll become one form with the saved fields and state
   assert.equal("pollId" in raw, false);
 });
 
-test("1.1 settings without a poll have no forms", () => {
-  const { store } = open();
-  store.setKv(
-    "settings",
-    JSON.stringify({ apiKey: "k", pollId: null, subject: "x" }),
+test("forms saved without a generation get distinct fresh ones, saved once", () => {
+  const { gen: _a, ...a } = newForm(1, "A", []);
+  const { gen: _b, ...b } = newForm(2, "B", []);
+  const { path, store } = openWithSaved({
+    forms: [{ ...a, enabled: true }, b],
+    nextFormGen: 5,
+  });
+  const settings = new Settings(store);
+  const s = settings.get();
+  assert.deepEqual(
+    s.forms.map((f) => f.gen),
+    [5, 6],
   );
+  assert.equal(s.nextFormGen, 7);
+  assert.equal(settings.isCurrent(s.forms[0]), true);
+  store.close();
+  const raw = JSON.parse(new Store(path).getKv("settings")!);
+  assert.deepEqual(
+    raw.forms.map((f: { gen: number }) => f.gen),
+    [5, 6],
+  );
+});
+
+test("1.1 settings without a poll have no forms", () => {
+  const { store } = openWithSaved({ apiKey: "k", pollId: null, subject: "x" });
   const s = new Settings(store).get();
   assert.deepEqual(s.forms, []);
   assert.equal(s.apiKey, "k");

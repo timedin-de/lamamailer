@@ -120,69 +120,13 @@ export function newForm(
   };
 }
 
-// Settings of 1.1 (one poll) that now live in a form.
-const LEGACY_KEYS = [
-  "pollId",
-  "pollTitle",
-  "emailVar",
-  "firstNameVar",
-  "lastNameVar",
-  "questions",
-  "subject",
-  "body",
-  "enabled",
-  "sendExisting",
-] as const;
-type LegacySettings = Partial<Omit<FormConfig, "pollId" | "title">> & {
-  pollId?: number | null;
-  pollTitle?: string;
-  subject?: string;
-  body?: string;
-};
-
-/**
- * Turns 1.1 settings (one poll at the top level) into one form; null if there is nothing to migrate.
- * The old mail text becomes the default template, which the form uses, so mails stay the same.
- */
-function migrateLegacy(
-  raw: Record<string, unknown>,
-): Record<string, unknown> | null {
-  if ("forms" in raw || !LEGACY_KEYS.some((k) => k in raw)) return null;
-  const old = raw as LegacySettings;
-  const rest: Record<string, unknown> = { ...raw };
-  for (const k of LEGACY_KEYS) delete rest[k];
-  rest.templates = [
-    {
-      ...DEFAULTS.templates[0],
-      subject: old.subject ?? DEFAULT_SUBJECT,
-      body: old.body ?? DEFAULT_BODY,
-    },
-  ];
-  const forms: FormConfig[] = old.pollId
-    ? [
-        {
-          ...newForm(old.pollId, old.pollTitle ?? "", old.questions ?? [], {
-            emailVar: old.emailVar ?? "",
-            firstNameVar: old.firstNameVar ?? "",
-            lastNameVar: old.lastNameVar ?? "",
-          }),
-          enabled: old.enabled ?? false,
-          sendExisting: old.sendExisting ?? false,
-        },
-      ]
-    : [];
-  return { ...rest, forms };
-}
-
 const KEY = "settings";
 
+/** The settings document. Settings of older versions are brought up to date by migrate.ts when the store opens. */
 export class Settings {
   #store: Store;
   constructor(store: Store) {
     this.#store = store;
-    const raw = store.getKv(KEY);
-    const migrated = raw ? migrateLegacy(JSON.parse(raw)) : null;
-    if (migrated) store.setKv(KEY, JSON.stringify(migrated));
   }
 
   get(): SettingsData {

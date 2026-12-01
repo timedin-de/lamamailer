@@ -9,9 +9,10 @@ export default defineConfig(
   {
     rules: {
       // Express needs all four parameters to recognise an error handler: allow _unused ones.
+      // `const { gen, ...rest } = x` is how a key is left out: allow the unused sibling.
       "@typescript-eslint/no-unused-vars": [
         "error",
-        { argsIgnorePattern: "^_" },
+        { argsIgnorePattern: "^_", ignoreRestSiblings: true },
       ],
     },
   },

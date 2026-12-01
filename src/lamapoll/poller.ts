@@ -107,7 +107,7 @@ export class Poller {
   /** The form's backoff, fresh (due now) if the form got a new generation since. */
   #backoffOf(f: FormConfig) {
     let b = this.#backoff.get(f.pollId);
-    if (b?.gen !== f.gen) {
+    if (!b || b.gen !== f.gen) {
       b = { gen: f.gen, failures: 0, dueAt: 0 };
       this.#backoff.set(f.pollId, b);
     }
