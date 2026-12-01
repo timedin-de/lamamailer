@@ -24,10 +24,14 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "rm -rf dist && tsc && tsc -p tsconfig.client.json && node dist/scripts/copy-assets.js",
+    "build": "rm -rf dist && tsc && npm run build:client -- --outfile=dist/src/web/static/app.js && node dist/scripts/copy-assets.js",
+    "build:client": "esbuild src/web/client/main.ts --bundle --minify --sourcemap --target=es2022 --log-level=warning",
+    "build:watch": "npm run build && npm run watch",
+    "watch": "concurrently -k -n tsc,client,assets \"tsc -w --preserveWatchOutput\" \"npm run build:client -- --outfile=dist/src/web/static/app.js --watch=forever\" \"node --watch-path=src --watch-preserve-output dist/scripts/copy-assets.js\"",
+    "dev": "npm run build && concurrently -k -n watch,server \"npm run watch\" \"node --watch-path=dist/src --disable-warning=ExperimentalWarning dist/src/server.js\"",
     "start": "node --disable-warning=ExperimentalWarning dist/src/server.js",
-    "test": "npm run build && node --disable-warning=ExperimentalWarning --enable-source-maps --test \"dist/test/*.test.js\"",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.client.json --noEmit",
+    "test": "rm -rf build-test && tsc --outDir build-test && npm run build:client -- --outfile=build-test/src/web/static/app.js && node build-test/scripts/copy-assets.js build-test && node --disable-warning=ExperimentalWarning --enable-source-maps --test \"build-test/test/*.test.js\"",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.client.json",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
@@ -39,9 +43,14 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@tiptap/core": "^3.35.1",
+    "@tiptap/pm": "^3.35.1",
+    "@tiptap/starter-kit": "^3.35.1",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.6",
     "@types/nodemailer": "^8.0.2",
+    "concurrently": "^10.0.7",
+    "esbuild": "^0.28.2",
     "eslint": "^10.15.0",
     "prettier": "^3.10.1",
     "typescript": "^6.0.3",

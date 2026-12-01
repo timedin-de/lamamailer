@@ -1,15 +1,16 @@
 {
-  // Browser code only: DOM types, no Node types. Emits plain scripts next to the static files.
+  // Browser code only: DOM types, no Node types. Type-check only; esbuild bundles it (npm run build:client).
   "compilerOptions": {
     "target": "es2022",
-    "module": "es2022",
+    "module": "esnext",
     "moduleResolution": "bundler",
     "lib": ["es2023", "dom", "dom.iterable"],
     "types": [],
     "strict": true,
     "skipLibCheck": true,
-    "rootDir": "src/web/client",
-    "outDir": "dist/src/web/static"
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true
   },
   "include": ["src/web/client"]
 }

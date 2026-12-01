@@ -6,3 +6,4 @@ src/web/templates/partials/options.html
 data/
 coverage/
 dist/
+build-test/
