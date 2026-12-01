@@ -6,12 +6,22 @@ import express, {
 } from "express";
 import { fileURLToPath } from "node:url";
 import { hashPassword, newToken, safeEqual, verifyPassword } from "./auth.ts";
-import type { Settings, SettingsData } from "../core/settings.ts";
-import { maskSecrets } from "../core/settings.ts";
+import type {
+  FormConfig,
+  MailTemplate,
+  Settings,
+  SettingsData,
+} from "../core/settings.ts";
+import {
+  defaultTemplate,
+  mailTemplateOf,
+  maskSecrets,
+  newForm,
+} from "../core/settings.ts";
 import type { Store } from "../core/store.ts";
-import { STALE_SENDING_MS } from "../core/store.ts";
+import { formKey, STALE_SENDING_MS, sumCounts } from "../core/store.ts";
 import type { FieldChoice, LamaPoll, LamaQuestion } from "../core/types.ts";
-import { sleep } from "../core/util.ts";
+import { errorMessage, sleep } from "../core/util.ts";
 import { LamaPollClient } from "../lamapoll/client.ts";
 import { fieldChoices } from "../lamapoll/questions.ts";
 import { createSmtpMailer, type SmtpMailer } from "../mail/mailer.ts";
@@ -38,8 +48,6 @@ const COOKIE = "sid";
 const ADMIN_KEY = "admin_hash";
 const PAGE_SIZE = 50; // queue rows per dashboard page
 
-const errorMessage = (e: unknown): string =>
-  e instanceof Error ? e.message : String(e);
 const validEmail = (s: string): boolean =>
   /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(s);
 const text = (req: Request, name: string): string =>
@@ -51,6 +59,9 @@ function int(raw: string, min: number, max: number): number | null {
   const n = Number(raw);
   return n >= min && n <= max ? n : null;
 }
+/** A positive id from the URL or a form field; null if it is none. */
+const idOf = (raw: unknown): number | null =>
+  int(String(raw ?? ""), 1, Number.MAX_SAFE_INTEGER);
 
 export function createApp(deps: AppDeps) {
   const { store, settings } = deps;
@@ -188,95 +199,131 @@ export function createApp(deps: AppDeps) {
 
   // ---------- dashboard ----------
 
-  async function renderDashboard(
+  function renderDashboard(
     res: Response,
     status: number,
-    filter: string,
-    error?: string,
-    requestedPage = 1,
+    opts: {
+      filter?: string;
+      form?: number | null;
+      page?: number;
+      error?: string;
+    } = {},
   ) {
     const s = settings.get();
-    const missing = settings.missing();
-    const state: v.DashState = missing.length
-      ? "unconfigured"
-      : s.enabled
-        ? "active"
-        : store.getKv("activated") === "1"
-          ? "paused"
-          : "ready";
-    const counts = store.counts();
+    const missing = settings.missing(s);
+    const filter = opts.filter ?? "";
+    // An unknown form in the URL shows everything.
+    const form = s.forms.some((f) => f.pollId === opts.form)
+      ? opts.form!
+      : null;
+    const countsByPoll = store.countsByPoll();
+    const forms = s.forms.map((f): v.FormCard => {
+      const lastRaw = store.getKv(formKey("last_poll", f.pollId));
+      const ready = settings.isReady(f, s);
+      return {
+        pollId: f.pollId,
+        title: f.title,
+        // A started form stays "active" (with its pause button) even when it is not ready any more:
+        // the sender still mails its queued rows, so the admin must be able to stop it.
+        state: f.enabled
+          ? "active"
+          : !ready
+            ? "unconfigured"
+            : store.getKv(formKey("activated", f.pollId)) === "1"
+              ? "paused"
+              : "ready",
+        ready,
+        missing: settings.formMissing(f),
+        lastPoll: lastRaw ? JSON.parse(lastRaw) : null,
+        counts: countsByPoll.get(f.pollId) ?? {},
+      };
+    });
+    const counts =
+      form === null
+        ? sumCounts(countsByPoll.values())
+        : (countsByPoll.get(form) ?? {});
     const total = filter
       ? (counts[filter] ?? 0)
       : Object.values(counts).reduce((a, b) => a + b, 0);
     const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-    const page = Math.min(Math.max(1, requestedPage), pages);
+    const page = Math.min(Math.max(1, opts.page ?? 1), pages);
+    const titles = new Map(s.forms.map((f) => [f.pollId, f.title]));
     const rows = store
-      .list(filter, PAGE_SIZE, (page - 1) * PAGE_SIZE)
-      .map((r) => ({ ...r, stale: store.isStale(r, now()) }));
-    const lastRaw = store.getKv("last_poll");
+      .list(filter, PAGE_SIZE, (page - 1) * PAGE_SIZE, form)
+      .map((r) => ({
+        ...r,
+        stale: store.isStale(r, now()),
+        formTitle: titles.get(r.pollId) ?? `#${r.pollId}`,
+      }));
     html(
       res,
       status,
       v.dashboardPage({
-        state,
         missing,
-        pollTitle: s.pollTitle || `#${s.pollId}`,
-        lastPoll: lastRaw ? JSON.parse(lastRaw) : null,
+        forms,
         counts,
         rows,
         filter,
+        form,
         page,
         pages,
         staleCount: store.countStale(now()),
-        error,
+        error: opts.error,
       }),
     );
   }
 
   app.get("/", (req, res) =>
-    renderDashboard(
-      res,
-      200,
-      String(req.query.status ?? ""),
-      undefined,
-      int(String(req.query.page ?? "1"), 1, Number.MAX_SAFE_INTEGER) ?? 1,
-    ),
+    renderDashboard(res, 200, {
+      filter: String(req.query.status ?? ""),
+      form: idOf(req.query.form),
+      page: idOf(req.query.page) ?? 1,
+    }),
   );
 
-  app.post("/activate", (req, res) => {
-    if (!settings.isReady())
-      return renderDashboard(
-        res,
-        422,
-        "",
-        "Die Einrichtung ist noch nicht vollständig.",
-      );
-    settings.update({
+  /** The form named in the URL (:pollId), or null after answering 404. */
+  const formOf = (req: Request, res: Response): FormConfig | null => {
+    const id = idOf(req.params.pollId);
+    const f = id === null ? undefined : settings.form(id);
+    if (!f) {
+      res.status(404).type("text").send("Formular nicht gefunden");
+      return null;
+    }
+    return f;
+  };
+  const notReady = (res: Response) =>
+    renderDashboard(res, 422, {
+      error: "Die Einrichtung ist noch nicht vollständig.",
+    });
+
+  app.post("/forms/:pollId/activate", (req, res) => {
+    const f = formOf(req, res);
+    if (!f) return;
+    if (!settings.isReady(f)) return notReady(res);
+    settings.updateForm(f.pollId, {
       enabled: true,
       sendExisting: text(req, "sendExisting") === "1",
     });
-    store.setKv("activated", "1"); // from now on "disabled" means "paused", not "never started"
+    store.setKv(formKey("activated", f.pollId), "1"); // from now on "disabled" means "paused", not "never started"
     res.redirect(303, "/");
   });
-  app.post("/pause", (_req, res) => {
-    settings.update({ enabled: false });
+  app.post("/forms/:pollId/pause", (req, res) => {
+    const f = formOf(req, res);
+    if (!f) return;
+    settings.updateForm(f.pollId, { enabled: false });
     res.redirect(303, "/");
   });
-  app.post("/resume", (_req, res) => {
-    if (!settings.isReady())
-      return renderDashboard(
-        res,
-        422,
-        "",
-        "Die Einrichtung ist noch nicht vollständig.",
-      );
-    settings.update({ enabled: true });
+  app.post("/forms/:pollId/resume", (req, res) => {
+    const f = formOf(req, res);
+    if (!f) return;
+    if (!settings.isReady(f)) return notReady(res);
+    settings.updateForm(f.pollId, { enabled: true });
     res.redirect(303, "/");
   });
 
   const rowAction =
     (op: (id: number) => void) => (req: Request, res: Response) => {
-      const id = int(String(req.params.id), 1, Number.MAX_SAFE_INTEGER);
+      const id = idOf(req.params.id);
       if (id === null) return void res.status(400).send("bad id");
       op(id);
       res.redirect(303, "/");
@@ -290,34 +337,17 @@ export function createApp(deps: AppDeps) {
     rowAction((id) => store.forceSent(id, now())),
   );
 
-  // ---------- settings ----------
+  // ---------- settings (admin: API key, technical options, SMTP, sending rules) ----------
 
-  async function renderSettings(
+  function renderSettings(
     res: Response,
     status: number,
     extra: { notice?: string; error?: string } = {},
   ) {
-    const s = settings.get();
-    let polls: LamaPoll[] | null = null;
-    let pollsError: string | undefined;
-    if (s.apiKey) {
-      try {
-        polls = await createApi(s).listPolls();
-      } catch (e) {
-        pollsError = errorMessage(e);
-      }
-    }
-    const choices = s.pollId ? fieldChoices(s.questions, s.lang || "de") : [];
     html(
       res,
       status,
-      v.settingsPage({
-        s: maskSecrets(s),
-        polls,
-        pollsError,
-        choices,
-        ...extra,
-      }),
+      v.settingsPage({ s: maskSecrets(settings.get()), ...extra }),
     );
   }
 
@@ -340,6 +370,53 @@ export function createApp(deps: AppDeps) {
     res.redirect(303, "/settings?msg=key");
   });
 
+  // ---------- forms (add/remove, fields per form) ----------
+
+  async function renderForms(
+    res: Response,
+    status: number,
+    extra: { notice?: string; error?: string } = {},
+  ) {
+    const s = settings.get();
+    let polls: LamaPoll[] | null = null;
+    let pollsError: string | undefined;
+    if (s.apiKey) {
+      try {
+        polls = await createApi(s).listPolls();
+      } catch (e) {
+        pollsError = errorMessage(e);
+      }
+    }
+    html(
+      res,
+      status,
+      v.formsPage({
+        hasKey: s.apiKey !== "",
+        polls,
+        pollsError,
+        templates: s.templates,
+        defaultTemplateName: defaultTemplate(s).name,
+        forms: s.forms.map((f) => ({
+          form: f,
+          choices: choicesOf(f.questions, s),
+        })),
+        ...extra,
+      }),
+    );
+  }
+
+  app.get("/forms", (req, res) =>
+    renderForms(res, 200, { notice: v.noticeFor(req.query.msg) }),
+  );
+
+  /** The questions a field picker offers, labelled in the configured language. */
+  const choicesOf = (
+    questions: LamaQuestion[],
+    s: SettingsData = settings.get(),
+  ): FieldChoice[] => fieldChoices(questions, s.lang || "de");
+  const varsOf = (questions: LamaQuestion[]): Set<string> =>
+    new Set(choicesOf(questions).map((c) => c.varname));
+
   /** Guesses sensible defaults for the pickers: the "E-Mail" question, "Vorname" and "Nachname". */
   function guessFields(choices: FieldChoice[]) {
     const find = (re: RegExp) =>
@@ -351,76 +428,105 @@ export function createApp(deps: AppDeps) {
     };
   }
 
-  app.post("/settings/lamapoll/poll", async (req, res) => {
+  /** Adds a form: loads its questions and guesses the fields. It starts paused ("Starten" on the dashboard). */
+  app.post("/forms", async (req, res) => {
     const s = settings.get();
-    const id = int(text(req, "pollId"), 1, Number.MAX_SAFE_INTEGER);
+    const id = idOf(text(req, "pollId"));
     try {
       const poll =
         id === null
           ? undefined
           : (await createApi(s).listPolls()).find((p) => p.id === id);
       if (!poll)
-        return renderSettings(res, 422, {
+        return renderForms(res, 422, {
           error: "Bitte eine Umfrage aus der Liste wählen.",
         });
       const questions = await createApi(s).listQuestions(poll.id);
-      const keep = poll.id === s.pollId;
-      const guessed = guessFields(fieldChoices(questions, s.lang || "de"));
-      if (!keep) store.clearPollData(); // a new poll starts from scratch: empty queue, first run again
-      settings.update({
-        pollId: poll.id,
-        pollTitle: poll.name || `Umfrage ${poll.id}`,
-        questions,
-        ...(keep && s.emailVar ? {} : guessed), // switching polls resets the field choice
-        ...(keep ? {} : { enabled: false, sendExisting: false }), // ... and waits for a new "Starten"
-      });
+      // Checked after loading the questions, so a double click cannot add it twice.
+      if (settings.form(poll.id))
+        return renderForms(res, 422, {
+          error: "Dieses Formular ist schon hinzugefügt.",
+        });
+      settings.addForm(
+        newForm(
+          poll.id,
+          poll.name ?? "",
+          questions,
+          guessFields(choicesOf(questions, s)),
+        ),
+      );
     } catch (e) {
-      return renderSettings(res, 502, { error: errorMessage(e) });
+      return renderForms(res, 502, { error: errorMessage(e) });
     }
-    res.redirect(303, "/settings?msg=poll");
+    res.redirect(303, "/forms?msg=formAdded");
   });
 
-  app.post("/settings/lamapoll/fields", async (req, res) => {
-    const s = settings.get();
-    const valid = new Set(
-      fieldChoices(s.questions, s.lang || "de").map((c) => c.varname),
-    );
+  app.post("/forms/:pollId/fields", (req, res) => {
+    const f = formOf(req, res);
+    if (!f) return;
+    const valid = varsOf(f.questions);
     const emailVar = text(req, "emailVar"),
       firstNameVar = text(req, "firstNameVar"),
       lastNameVar = text(req, "lastNameVar");
     if (!valid.has(emailVar))
-      return renderSettings(res, 422, {
+      return renderForms(res, 422, {
         error: "Bitte ein E-Mail-Feld aus der Liste wählen.",
       });
     if (
       (firstNameVar && !valid.has(firstNameVar)) ||
       (lastNameVar && !valid.has(lastNameVar))
     ) {
-      return renderSettings(res, 422, { error: "Ungültiges Namensfeld." });
+      return renderForms(res, 422, { error: "Ungültiges Namensfeld." });
     }
-    settings.update({ emailVar, firstNameVar, lastNameVar });
-    res.redirect(303, "/settings?msg=fields");
+    settings.updateForm(f.pollId, { emailVar, firstNameVar, lastNameVar });
+    res.redirect(303, "/forms?msg=fields");
   });
 
-  app.post("/settings/lamapoll/refresh", async (_req, res) => {
-    const s = settings.get();
-    if (!s.pollId)
-      return renderSettings(res, 422, { error: "Erst eine Umfrage wählen." });
+  /** Picks the form's mail template; empty = whatever the default is. */
+  app.post("/forms/:pollId/template", (req, res) => {
+    const f = formOf(req, res);
+    if (!f) return;
+    const raw = text(req, "templateId");
+    const t = raw === "" ? null : templateOf(raw);
+    if (t === undefined)
+      return renderForms(res, 422, { error: "Unbekannter Mail-Text." });
+    settings.updateForm(f.pollId, { templateId: t?.id ?? null });
+    res.redirect(303, "/forms?msg=formTemplate");
+  });
+
+  app.post("/forms/:pollId/refresh", async (req, res) => {
+    const old = formOf(req, res);
+    if (!old) return;
+    const id = old.pollId;
     try {
-      const questions = await createApi(s).listQuestions(s.pollId);
-      const valid = new Set(
-        fieldChoices(questions, s.lang || "de").map((c) => c.varname),
-      );
-      settings.update({
+      const questions = await createApi(settings.get()).listQuestions(id);
+      const valid = varsOf(questions);
+      // Removed (and maybe re-added), started or paused meanwhile: the answer belongs to an old form.
+      if (!settings.isCurrent(old)) return void res.redirect(303, "/forms");
+      const f = settings.form(id)!; // fields may have changed meanwhile
+      settings.updateForm(id, {
         questions,
-        ...(valid.has(s.emailVar) ? {} : { emailVar: "" }),
-        ...(valid.has(s.firstNameVar) ? {} : { firstNameVar: "" }),
-        ...(valid.has(s.lastNameVar) ? {} : { lastNameVar: "" }),
+        ...(valid.has(f.emailVar) ? {} : { emailVar: "" }),
+        ...(valid.has(f.firstNameVar) ? {} : { firstNameVar: "" }),
+        ...(valid.has(f.lastNameVar) ? {} : { lastNameVar: "" }),
       });
     } catch (e) {
-      return renderSettings(res, 502, { error: errorMessage(e) });
+      return renderForms(res, 502, { error: errorMessage(e) });
     }
-    res.redirect(303, "/settings?msg=refresh");
+    res.redirect(303, "/forms?msg=refresh");
+  });
+
+  /** Removes a form and deletes its signups and state, so adding it again starts from scratch. */
+  app.post("/forms/:pollId/remove", (req, res) => {
+    const f = formOf(req, res);
+    if (!f) return;
+    if (text(req, "confirm") !== "1")
+      return renderForms(res, 422, {
+        error:
+          "Bitte bestätigen, dass alle Einträge des Formulars gelöscht werden.",
+      });
+    settings.removeForm(f.pollId);
+    res.redirect(303, "/forms?msg=formRemoved");
   });
 
   app.post("/settings/advanced", (req, res) => {
@@ -536,7 +642,7 @@ export function createApp(deps: AppDeps) {
     res.redirect(303, "/settings?msg=sending");
   });
 
-  // ---------- mail template ----------
+  // ---------- mail templates ----------
 
   const preview = (subject: string, body: string) =>
     renderMail(subject, body, {
@@ -544,51 +650,71 @@ export function createApp(deps: AppDeps) {
       siteUrl: settings.get().siteUrl || SAMPLE_CONTEXT.siteUrl,
     });
 
-  app.get("/template", (req, res) => {
+  /** Page data for the template editor; `edit` = the (possibly unsaved) values shown in the editor. */
+  function templateView(edit: v.TemplateEdit): v.TemplateView {
     const s = settings.get();
+    return {
+      templates: s.templates,
+      defaultId: s.defaultTemplateId,
+      usedBy: s.forms
+        .filter((f) => mailTemplateOf(s, f).id === edit.id)
+        .map((f) => f.title),
+      edit,
+    };
+  }
+  /** The template being edited in a POST: from the URL (:id) or the hidden field "id". */
+  const templateOf = (raw: unknown): MailTemplate | undefined => {
+    const id = idOf(raw);
+    return settings.get().templates.find((t) => t.id === id);
+  };
+  const posted = (req: Request, id: number): v.TemplateEdit => ({
+    id,
+    name: text(req, "name"),
+    subject: text(req, "subject"),
+    body: String(req.body?.body ?? ""),
+  });
+  const templateNotFound = (res: Response) =>
+    void res.status(404).type("text").send("Mail-Text nicht gefunden");
+
+  app.get("/template", (_req, res) => res.redirect(301, "/templates")); // 1.1 bookmarks
+
+  app.get("/templates", (req, res) => {
+    const t = templateOf(req.query.id) ?? defaultTemplate(settings.get());
     html(
       res,
       200,
       v.templatePage({
-        subject: s.subject,
-        body: s.body,
+        ...templateView({ ...t }),
         notice: v.noticeFor(req.query.msg),
       }),
     );
   });
 
-  app.post("/template", (req, res) => {
-    const subject = text(req, "subject"),
-      body = String(req.body?.body ?? "");
-    if (!subject)
-      return html(
-        res,
-        422,
-        v.templatePage({
-          subject,
-          body,
-          error: "Der Betreff darf nicht leer sein.",
-        }),
-      );
-    settings.update({ subject, body });
-    res.redirect(303, "/template?msg=saved");
+  /** A new template starts as a copy of the default one. */
+  app.post("/templates", (req, res) => {
+    const base = defaultTemplate(settings.get());
+    const name = text(req, "name") || "Neuer Mail-Text";
+    const id = settings.addTemplate(name, base.subject, base.body);
+    res.redirect(303, `/templates?id=${id}`);
   });
 
-  app.post("/template/preview", (req, res) => {
-    const subject = text(req, "subject"),
-      body = String(req.body?.body ?? "");
+  app.post("/templates/preview", (req, res) => {
+    const edit = posted(req, templateOf(req.body?.id)?.id ?? 0);
     html(
       res,
       200,
-      v.templatePage({ subject, body, preview: preview(subject, body) }),
+      v.templatePage({
+        ...templateView(edit),
+        preview: preview(edit.subject, edit.body),
+      }),
     );
   });
 
-  app.post("/template/test", async (req, res) => {
-    const subject = text(req, "subject"),
-      body = String(req.body?.body ?? ""),
-      to = text(req, "to");
-    const view = { subject, body };
+  app.post("/templates/test", async (req, res) => {
+    const edit = posted(req, templateOf(req.body?.id)?.id ?? 0);
+    const { subject, body } = edit;
+    const to = text(req, "to");
+    const view = templateView(edit);
     if (!validEmail(to))
       return html(
         res,
@@ -624,6 +750,50 @@ export function createApp(deps: AppDeps) {
         notice: `Test-Mail an ${to} gesendet.`,
       }),
     );
+  });
+
+  app.post("/templates/:id", (req, res) => {
+    const t = templateOf(req.params.id);
+    if (!t) return templateNotFound(res);
+    const edit = posted(req, t.id);
+    if (!edit.subject || !edit.name)
+      return html(
+        res,
+        422,
+        v.templatePage({
+          ...templateView(edit),
+          error: "Name und Betreff dürfen nicht leer sein.",
+        }),
+      );
+    settings.updateTemplate(t.id, {
+      name: edit.name,
+      subject: edit.subject,
+      body: edit.body,
+    });
+    res.redirect(303, `/templates?id=${t.id}&msg=saved`);
+  });
+
+  app.post("/templates/:id/default", (req, res) => {
+    const t = templateOf(req.params.id);
+    if (!t) return templateNotFound(res);
+    settings.setDefaultTemplate(t.id);
+    res.redirect(303, `/templates?id=${t.id}&msg=defaultTemplate`);
+  });
+
+  /** Removes a template; forms that used it fall back to the default. */
+  app.post("/templates/:id/remove", (req, res) => {
+    const t = templateOf(req.params.id);
+    if (!t) return templateNotFound(res);
+    const fail = (error: string) =>
+      html(res, 422, v.templatePage({ ...templateView({ ...t }), error }));
+    if (text(req, "confirm") !== "1")
+      return fail("Bitte das Löschen bestätigen.");
+    try {
+      settings.removeTemplate(t.id); // refuses the default template
+    } catch (e) {
+      return fail(errorMessage(e));
+    }
+    res.redirect(303, "/templates?msg=templateRemoved");
   });
 
   // ---------- account ----------

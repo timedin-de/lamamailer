@@ -1,6 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Browser, startApp, PASSWORD, SETUP_TOKEN } from "./web-helpers.ts";
+import { formKey, type NewSignup } from "../src/core/store.ts";
+import { newForm } from "../src/core/settings.ts";
+import {
+  Browser,
+  startApp,
+  PASSWORD,
+  QUESTIONS,
+  SETUP_TOKEN,
+} from "./web-helpers.ts";
 
 // ---------- first-run setup, login, sessions ----------
 
@@ -54,9 +62,9 @@ test("before setup every page redirects to /setup; setup needs the code from the
 test("protected pages redirect to the login; wrong password is refused; right one sets a hardened cookie", async () => {
   const t = await startApp();
   const anon = new Browser(t.base);
-  for (const path of ["/", "/settings", "/template", "/account"])
+  for (const path of ["/", "/settings", "/forms", "/templates", "/account"])
     assert.equal((await anon.get(path)).location, "/login");
-  assert.equal((await anon.post("/pause")).location, "/login");
+  assert.equal((await anon.post("/forms/42/pause")).location, "/login");
 
   const bad = await anon.post("/login", { password: "wrong" });
   assert.equal(bad.status, 401);
@@ -98,17 +106,19 @@ test("logout and expiry end the session", async () => {
 
 test("cross-site POSTs are refused", async () => {
   const t = await startApp();
+  configure(t);
+  const activate = "/forms/42/activate";
   assert.equal(
-    (await t.browser.post("/pause", {}, { "sec-fetch-site": "cross-site" }))
+    (await t.browser.post(activate, {}, { "sec-fetch-site": "cross-site" }))
       .status,
     403,
   );
   assert.equal(
-    (await t.browser.post("/pause", {}, { origin: "https://evil.example" }))
+    (await t.browser.post(activate, {}, { origin: "https://evil.example" }))
       .status,
     403,
   );
-  assert.equal(t.settings.get().enabled, false);
+  assert.equal(t.settings.form(42)!.enabled, false);
 });
 
 // ---------- guided LamaPoll setup: key -> poll -> email field ----------
@@ -124,80 +134,135 @@ test("settings: an invalid API key is rejected and not saved", async () => {
   assert.equal(t.settings.get().apiKey, "");
 });
 
-test("settings: key -> poll list -> poll choice loads questions and preselects the e-mail field", async () => {
+test("key on the settings page -> poll list on the forms page -> adding forms loads questions and preselects the e-mail field", async () => {
   const t = await startApp();
+  assert.match((await t.browser.get("/forms")).html, /API-Schlüssel/); // no key yet: points to the settings
   const saved = await t.browser.post("/settings/lamapoll/key", {
     apiKey: "sekret-key-9876",
   });
   assert.equal(saved.status, 303);
   assert.equal(t.settings.get().apiKey, "sekret-key-9876");
 
-  const page = await t.browser.get("/settings");
-  assert.doesNotMatch(page.html, /sekret-key-9876/); // never shown again, only masked
-  assert.match(page.html, /••••9876/);
+  const settingsPage = await t.browser.get("/settings");
+  assert.doesNotMatch(settingsPage.html, /sekret-key-9876/); // never shown again, only masked
+  assert.match(settingsPage.html, /••••9876/);
+  assert.doesNotMatch(settingsPage.html, /Sommertreffen 2026/); // forms live on their own page
+
+  const page = await t.browser.get("/forms");
   assert.match(page.html, /Sommertreffen 2026/);
   assert.match(page.html, /Workshop/);
   assert.doesNotMatch(page.html, /Öffentlicher Titel/); // the poll's name is shown, never its title
 
-  await t.browser.post("/settings/lamapoll/poll", { pollId: "42" });
-  const s = t.settings.get();
+  assert.equal((await t.browser.post("/forms", { pollId: "42" })).status, 303);
+  const f = t.settings.form(42)!;
   assert.deepEqual(
-    [s.pollId, s.pollTitle, s.questions.length],
-    [42, "Sommertreffen 2026", 5],
+    [f.title, f.questions.length, f.enabled],
+    ["Sommertreffen 2026", 5, false],
   );
-  assert.equal(s.emailVar, "V76"); // guessed: the question called "E-Mail"
-  assert.equal(s.firstNameVar, "V2");
-  assert.equal(s.lastNameVar, "V3");
+  assert.deepEqual(
+    [f.emailVar, f.firstNameVar, f.lastNameVar],
+    ["V76", "V2", "V3"], // guessed from the question texts
+  );
 
-  const fields = await t.browser.get("/settings");
+  await t.browser.post("/forms", { pollId: "43" });
+  assert.deepEqual(
+    t.settings.get().forms.map((x) => x.pollId),
+    [42, 43],
+  );
+  assert.equal((await t.browser.post("/forms", { pollId: "42" })).status, 422); // already added
+  assert.equal((await t.browser.post("/forms", { pollId: "999" })).status, 422); // not in the list
+
+  // Double click: the first request adds the form while the second still loads the questions.
+  t.settings.removeForm(43);
+  t.api.listQuestions = async () => {
+    if (!t.settings.form(43))
+      t.settings.addForm(newForm(43, "Workshop", QUESTIONS));
+    return QUESTIONS;
+  };
+  const twice = await t.browser.post("/forms", { pollId: "43" });
+  assert.equal(twice.status, 422);
+  assert.match(twice.html, /schon hinzugefügt/);
+
+  const fields = await t.browser.get("/forms");
   assert.match(fields.html, /E-Mail · V76/);
   assert.match(fields.html, /Handynummer · V71/);
   assert.doesNotMatch(fields.html, /Zimmer · V60/); // choice questions are not text fields
 });
 
-test("settings: the user can change the e-mail and name fields; unknown fields are refused", async () => {
+test("forms: the e-mail and name fields are changed per form; unknown fields are refused", async () => {
   const t = await startApp();
   await t.browser.post("/settings/lamapoll/key", { apiKey: "k" });
-  await t.browser.post("/settings/lamapoll/poll", { pollId: "42" });
+  await t.browser.post("/forms", { pollId: "42" });
+  await t.browser.post("/forms", { pollId: "43" });
 
-  const ok = await t.browser.post("/settings/lamapoll/fields", {
+  const ok = await t.browser.post("/forms/42/fields", {
     emailVar: "V71",
     firstNameVar: "",
     lastNameVar: "V3",
   });
   assert.equal(ok.status, 303);
+  const f = t.settings.form(42)!;
   assert.deepEqual(
-    [
-      t.settings.get().emailVar,
-      t.settings.get().firstNameVar,
-      t.settings.get().lastNameVar,
-    ],
+    [f.emailVar, f.firstNameVar, f.lastNameVar],
     ["V71", "", "V3"],
   );
+  assert.equal(t.settings.form(43)!.emailVar, "V76"); // the other form is untouched
 
-  const bad = await t.browser.post("/settings/lamapoll/fields", {
+  const bad = await t.browser.post("/forms/42/fields", {
     emailVar: "V60",
     firstNameVar: "",
     lastNameVar: "",
   });
   assert.equal(bad.status, 422);
-  assert.equal(t.settings.get().emailVar, "V71");
+  assert.equal(t.settings.form(42)!.emailVar, "V71");
   assert.equal(
-    (await t.browser.post("/settings/lamapoll/poll", { pollId: "999" })).status,
-    422,
-  ); // not in the list
+    (await t.browser.post("/forms/99/fields", { emailVar: "V76" })).status,
+    404,
+  );
 });
 
-test("settings: reloading questions refreshes the cache", async () => {
+test("forms: reloading questions refreshes one form's cache", async () => {
   const t = await startApp();
   await t.browser.post("/settings/lamapoll/key", { apiKey: "k" });
-  await t.browser.post("/settings/lamapoll/poll", { pollId: "42" });
-  t.settings.update({ questions: [] });
-  assert.equal(
-    (await t.browser.post("/settings/lamapoll/refresh")).status,
-    303,
-  );
-  assert.equal(t.settings.get().questions.length, 5);
+  await t.browser.post("/forms", { pollId: "42" });
+  t.settings.updateForm(42, { questions: [] });
+  assert.equal((await t.browser.post("/forms/42/refresh")).status, 303);
+  assert.equal(t.settings.form(42)!.questions.length, 5);
+
+  // Removed and re-added while the old request waits: its answer must not touch the new form.
+  const newQuestions = [
+    {
+      id: 9,
+      type: "INPUT",
+      question: { de: "E-Mail" },
+      groups: [{ inputType: "SINGLELINE", varnames: ["V99"] }],
+    },
+  ] as typeof QUESTIONS;
+  t.api.listQuestions = async () => {
+    t.settings.removeForm(42);
+    t.settings.addForm(newForm(42, "neu", newQuestions, { emailVar: "V99" }));
+    return QUESTIONS;
+  };
+  assert.equal((await t.browser.post("/forms/42/refresh")).status, 303);
+  const f = t.settings.form(42)!;
+  assert.deepEqual([f.questions, f.emailVar], [newQuestions, "V99"]);
+});
+
+test("forms: every select is tied to its label, with ids unique per form", async () => {
+  const t = await startApp();
+  await t.browser.post("/settings/lamapoll/key", { apiKey: "k" });
+  await t.browser.post("/forms", { pollId: "42" });
+  const html = (await t.browser.get("/forms")).html;
+  for (const id of [
+    "emailVar-42",
+    "firstNameVar-42",
+    "lastNameVar-42",
+    "templateId-42",
+    "add-pollId",
+  ]) {
+    assert.match(html, new RegExp(`<label for="${id}"`));
+    assert.match(html, new RegExp(`<select [^>]*id="${id}"`));
+  }
 });
 
 test("settings: advanced options are validated", async () => {
@@ -343,102 +408,154 @@ test("sending rules are validated and saved", async () => {
 
 // ---------- dashboard: activation, queue ----------
 
+/** Global settings plus two forms (42 "Sommertreffen 2026", 43 "Workshop"), both ready and not started. */
 function configure(t: Awaited<ReturnType<typeof startApp>>) {
-  t.settings.update({
-    apiKey: "k",
-    pollId: 42,
-    pollTitle: "Sommertreffen 2026",
-    emailVar: "V76",
-    smtpHost: "h",
-    fromEmail: "a@b.de",
-  });
+  t.settings.update({ apiKey: "k", smtpHost: "h", fromEmail: "a@b.de" });
+  for (const [id, title] of [
+    [42, "Sommertreffen 2026"],
+    [43, "Workshop"],
+  ] as const)
+    t.settings.addForm(newForm(id, title, QUESTIONS, { emailVar: "V76" }));
 }
 
-test("dashboard tells what is missing before the mailer can start", async () => {
+const signup = (key: string, email: string, extra: Partial<NewSignup> = {}) =>
+  ({
+    key,
+    email,
+    name: "",
+    fields: {},
+    status: "pending",
+    ...extra,
+  }) as NewSignup;
+
+test("dashboard tells what is missing before a form can start", async () => {
   const t = await startApp();
   const page = await t.browser.get("/");
   assert.match(page.html, /Noch nicht eingerichtet/);
   assert.match(page.html, /LamaPoll API-Schlüssel/);
+  assert.match(page.html, /Formular/);
+  assert.match(page.html, /href="\/forms"/); // forms are added there, not on the settings page
+
+  t.settings.update({ apiKey: "k", smtpHost: "h", fromEmail: "a@b.de" });
+  const onlyForm = (await t.browser.get("/")).html;
+  assert.match(onlyForm, /Es fehlt: Formular\./);
+  assert.match(onlyForm, /href="\/forms"/);
+  assert.doesNotMatch(onlyForm, /Zu den Einstellungen/); // nothing to do there
+
+  configure(t);
+  t.settings.updateForm(42, { emailVar: "" });
+  assert.match((await t.browser.get("/")).html, /E-Mail-Feld/);
   assert.equal(
-    (await t.browser.post("/activate", { sendExisting: "0" })).status,
+    (await t.browser.post("/forms/42/activate", { sendExisting: "0" })).status,
     422,
-  ); // cannot activate yet
-  assert.equal(t.settings.get().enabled, false);
+  ); // cannot start yet
+  assert.equal(t.settings.form(42)!.enabled, false);
 });
 
-test("activation is explicit and asks what to do with signups that already exist", async () => {
+test("each form is started on its own and asked what to do with signups that already exist", async () => {
   const t = await startApp();
   configure(t);
   const ready = await t.browser.get("/");
-  assert.match(ready.html, /Bereit zum Start/);
+  assert.equal(ready.html.match(/Bereit zum Start/g)?.length, 2);
   assert.match(ready.html, /nicht mailen/);
 
   assert.equal(
-    (await t.browser.post("/activate", { sendExisting: "1" })).status,
+    (await t.browser.post("/forms/42/activate", { sendExisting: "1" })).status,
     303,
   );
-  assert.deepEqual(
-    [t.settings.get().enabled, t.settings.get().sendExisting],
-    [true, true],
+  const [a, b] = [t.settings.form(42)!, t.settings.form(43)!];
+  assert.deepEqual([a.enabled, a.sendExisting, b.enabled], [true, true, false]);
+  const dash = (await t.browser.get("/")).html;
+  assert.match(dash, /Aktiv/);
+  assert.equal(dash.match(/Bereit zum Start/g)?.length, 1);
+  assert.equal(
+    (await t.browser.post("/forms/99/activate", { sendExisting: "0" })).status,
+    404,
   );
-  assert.match((await t.browser.get("/")).html, /Aktiv/);
 });
 
-test("pause and resume", async () => {
+test("pause and resume one form", async () => {
   const t = await startApp();
   configure(t);
-  await t.browser.post("/activate", { sendExisting: "0" });
-  await t.browser.post("/pause");
-  assert.equal(t.settings.get().enabled, false);
+  await t.browser.post("/forms/42/activate", { sendExisting: "0" });
+  await t.browser.post("/forms/43/activate", { sendExisting: "0" });
+  await t.browser.post("/forms/42/pause");
+  assert.deepEqual(
+    [t.settings.form(42)!.enabled, t.settings.form(43)!.enabled],
+    [false, true],
+  );
   assert.match((await t.browser.get("/")).html, /Pausiert/);
-  await t.browser.post("/resume");
-  assert.equal(t.settings.get().enabled, true);
+  await t.browser.post("/forms/42/resume");
+  assert.equal(t.settings.form(42)!.enabled, true);
 });
 
-test("switching to another poll deletes all queue data and asks again about existing signups", async () => {
+test("a started form that lost its e-mail field can still be paused", async () => {
   const t = await startApp();
-  await t.browser.post("/settings/lamapoll/key", { apiKey: "k" });
-  await t.browser.post("/settings/lamapoll/poll", { pollId: "42" });
-  t.settings.update({ smtpHost: "h", fromEmail: "a@b.de" });
-  await t.browser.post("/activate", { sendExisting: "1" });
-  t.store.addSignups(
-    [{ key: "id:1", email: "a@x.de", name: "", fields: {}, status: "pending" }],
-    t.clock.now,
-    t.clock.now,
-  );
-  t.store.setKv(
-    "last_poll",
-    JSON.stringify({ at: t.clock.now, ok: true, added: 1, fetched: 1 }),
-  );
+  configure(t);
+  await t.browser.post("/forms/42/activate", { sendExisting: "0" });
+  t.settings.updateForm(42, { emailVar: "" }); // e.g. after "Fragen neu laden"
+  const dash = (await t.browser.get("/")).html;
+  assert.match(dash, /action="\/forms\/42\/pause"/);
+  assert.match(dash, /E-Mail-Feld/);
+  assert.equal((await t.browser.post("/forms/42/pause")).status, 303);
+  assert.equal(t.settings.form(42)!.enabled, false);
+});
 
-  await t.browser.post("/settings/lamapoll/poll", { pollId: "42" }); // same poll again: nothing is lost
-  assert.equal(t.store.list("", 10).length, 1);
-  assert.equal(t.settings.get().enabled, true);
+test("forms page: an account without polls is not an error", async () => {
+  const t = await startApp();
+  t.settings.update({ apiKey: "k" });
+  t.api.polls = [];
+  const page = (await t.browser.get("/forms")).html;
+  assert.doesNotMatch(page, /konnten nicht geladen werden/);
+  assert.match(page, /Keine Umfragen/);
+  t.api.failKey = true;
+  assert.match(
+    (await t.browser.get("/forms")).html,
+    /konnten nicht geladen werden: API-Schlüssel ungültig/,
+  );
+});
+
+test("removing a form needs a confirmation and deletes only that form's data", async () => {
+  const t = await startApp();
+  configure(t);
+  for (const id of [42, 43]) {
+    await t.browser.post(`/forms/${id}/activate`, { sendExisting: "1" });
+    t.store.addSignups(
+      id,
+      [signup("id:1", `${id}@x.de`)],
+      t.clock.now,
+      t.clock.now,
+    );
+  }
+
+  assert.equal((await t.browser.post("/forms/43/remove")).status, 422); // not confirmed
+  assert.equal(t.store.list("", 10).length, 2);
 
   assert.equal(
-    (await t.browser.post("/settings/lamapoll/poll", { pollId: "43" })).status,
+    (await t.browser.post("/forms/43/remove", { confirm: "1" })).status,
     303,
   );
-  assert.deepEqual(t.store.list("", 10), []);
+  assert.equal(t.settings.form(43), undefined);
   assert.deepEqual(
-    [t.store.watermark(), t.store.firstRunDone(), t.store.getKv("last_poll")],
-    [null, false, null],
+    t.store.list("", 10).map((r) => r.pollId),
+    [42],
   );
-  const s = t.settings.get();
   assert.deepEqual(
-    [s.pollId, s.pollTitle, s.enabled, s.sendExisting],
-    [43, "Workshop", false, false],
+    [t.store.watermark(43), t.store.getKv(formKey("activated", 43))],
+    [null, null],
   );
-  const dash = await t.browser.get("/");
-  assert.match(dash.html, /Bereit zum Start/); // the "existing signups" question is asked again
-  assert.match(dash.html, /Workshop/);
+  assert.equal(t.settings.form(42)!.enabled, true);
+
+  // adding it again starts from scratch: the "existing signups" question is asked again
+  await t.browser.post("/forms", { pollId: "43" });
+  assert.match((await t.browser.get("/")).html, /Bereit zum Start/);
 });
 
-test("dashboard shows last poll result, counts and queue rows (escaped)", async () => {
+test("dashboard shows each form's last poll, counts and queue rows (escaped), filterable by form", async () => {
   const t = await startApp();
   configure(t);
   t.store.setKv(
-    "last_poll",
+    formKey("last_poll", 42),
     JSON.stringify({
       at: t.clock.now,
       ok: false,
@@ -446,22 +563,19 @@ test("dashboard shows last poll result, counts and queue rows (escaped)", async 
     }),
   );
   t.store.addSignups(
+    43,
+    [signup("id:1", "workshop@example.org")],
+    t.clock.now,
+    t.clock.now,
+  );
+  t.store.addSignups(
+    42,
     [
-      {
-        key: "id:1",
-        email: "anna@example.org",
-        name: "Anna",
-        fields: {},
-        status: "pending",
-      },
-      {
-        key: "id:2",
-        email: "<script>x</script>@example.org",
-        name: "",
-        fields: {},
+      signup("id:1", "anna@example.org", { name: "Anna" }),
+      signup("id:2", "<script>x</script>@example.org", {
         status: "failed",
         error: "kaputt",
-      },
+      }),
     ],
     t.clock.now,
     t.clock.now,
@@ -469,14 +583,20 @@ test("dashboard shows last poll result, counts and queue rows (escaped)", async 
   const page = await t.browser.get("/");
   assert.match(page.html, /LamaPoll nicht erreichbar/);
   assert.match(page.html, /anna@example\.org/);
+  assert.match(page.html, /workshop@example\.org/);
   assert.doesNotMatch(page.html, /<script>x/);
   assert.match(page.html, /failed: 1/);
+
+  const one = (await t.browser.get("/?form=43")).html;
+  assert.match(one, /workshop@example\.org/);
+  assert.doesNotMatch(one, /anna@example\.org/);
 });
 
-test("dashboard pages through the queue, 50 rows per page, keeping the status filter", async () => {
+test("dashboard pages through the queue, 50 rows per page, keeping the filters", async () => {
   const t = await startApp();
   configure(t);
   t.store.addSignups(
+    42,
     Array.from({ length: 120 }, (_, i) => ({
       key: `id:${i + 1}`,
       email: `u${i + 1}@x.de`,
@@ -512,16 +632,16 @@ test("dashboard pages through the queue, 50 rows per page, keeping the status fi
   );
   assert.match(filtered, /u2@x\.de/);
   assert.doesNotMatch(filtered, /u3@x\.de/); // odd ids are skipped
+
+  const byForm = (await t.browser.get("/?form=42&page=2")).html;
+  assert.match(byForm, /Seite 2 von 3/);
+  assert.match(byForm, /href="\/\?form(=|&#x3D;)42&amp;page(=|&#x3D;)3"/);
 });
 
 test("one page of rows shows no pager", async () => {
   const t = await startApp();
   configure(t);
-  t.store.addSignups(
-    [{ key: "id:1", email: "a@x.de", name: "", fields: {}, status: "pending" }],
-    t.clock.now,
-    t.clock.now,
-  );
+  t.store.addSignups(42, [signup("id:1", "a@x.de")], t.clock.now, t.clock.now);
   assert.doesNotMatch((await t.browser.get("/")).html, /Seite \d+ von/);
 });
 
@@ -529,15 +649,13 @@ test('stuck "sending" rows are flagged and can be confirmed or retried; sent row
   const t = await startApp();
   configure(t);
   t.store.addSignups(
-    [
-      { key: "id:1", email: "a@x.de", name: "", fields: {}, status: "pending" },
-      { key: "id:2", email: "b@x.de", name: "", fields: {}, status: "pending" },
-    ],
+    42,
+    [signup("id:1", "a@x.de"), signup("id:2", "b@x.de")],
     t.clock.now,
     t.clock.now,
   );
-  const stuck = t.store.claim(t.clock.now)!;
-  const sent = t.store.claim(t.clock.now)!;
+  const stuck = t.store.claim(t.clock.now, [42])!;
+  const sent = t.store.claim(t.clock.now, [42])!;
   t.store.markSent(sent.id, t.clock.now);
 
   assert.doesNotMatch((await t.browser.get("/")).html, /Prüfen/);
@@ -551,37 +669,100 @@ test('stuck "sending" rows are flagged and can be confirmed or retried; sent row
   assert.equal((await t.browser.post("/retry/abc")).status, 400);
 });
 
-// ---------- mail template ----------
+// ---------- mail templates ----------
 
-test("template page shows defaults and placeholder help; saving persists", async () => {
+const template = (t: Awaited<ReturnType<typeof startApp>>, id: number) =>
+  t.settings.get().templates.find((x) => x.id === id);
+
+test("templates page: default template with placeholder help and its users; saving persists", async () => {
   const t = await startApp();
-  const page = await t.browser.get("/template");
+  configure(t);
+  const page = await t.browser.get("/templates");
   assert.match(page.html, /Deine Anmeldung ist eingegangen/);
   assert.match(page.html, /\{answers\}/);
+  assert.match(page.html, /Verwendet von: Sommertreffen 2026,\s+Workshop/);
+  assert.match(page.html, /<select name="id" data-autosubmit>/); // picking a template opens it
+  const old = await t.browser.get("/template"); // 1.1 bookmark
+  assert.deepEqual([old.status, old.location], [301, "/templates"]);
+  assert.equal((await t.browser.get("/static/app.js")).status, 200);
 
   assert.equal(
     (
-      await t.browser.post("/template", {
+      await t.browser.post("/templates/1", {
+        name: "Allgemein",
         subject: "Hallo {first_name}",
         body: "<p>{name}</p>",
       })
     ).status,
     303,
   );
-  assert.deepEqual(
-    [t.settings.get().subject, t.settings.get().body],
-    ["Hallo {first_name}", "<p>{name}</p>"],
-  );
+  assert.deepEqual(template(t, 1), {
+    id: 1,
+    name: "Allgemein",
+    subject: "Hallo {first_name}",
+    body: "<p>{name}</p>",
+  });
   assert.equal(
-    (await t.browser.post("/template", { subject: "  ", body: "x" })).status,
+    (
+      await t.browser.post("/templates/1", {
+        name: "x",
+        subject: "  ",
+        body: "x",
+      })
+    ).status,
     422,
   );
-  assert.equal(t.settings.get().subject, "Hallo {first_name}");
+  assert.equal(template(t, 1)!.subject, "Hallo {first_name}");
+  assert.equal(
+    (await t.browser.post("/templates/99", { name: "x", subject: "s" })).status,
+    404,
+  );
+});
+
+test("templates are created from the default, picked per form, made default and removed", async () => {
+  const t = await startApp();
+  configure(t);
+  const created = await t.browser.post("/templates", { name: "Workshop-Text" });
+  assert.equal(created.location, "/templates?id=2");
+  assert.equal(template(t, 2)!.subject, "Deine Anmeldung ist eingegangen"); // starts as a copy
+  assert.match(
+    (await t.browser.get("/templates?id=2")).html,
+    /value="Workshop-Text"/,
+  );
+
+  // the forms page picks the template per form
+  assert.match((await t.browser.get("/forms")).html, /Workshop-Text/);
+  await t.browser.post("/forms/43/template", { templateId: "2" });
+  assert.deepEqual(
+    [t.settings.form(42)!.templateId, t.settings.form(43)!.templateId],
+    [null, 2],
+  );
+  assert.equal(
+    (await t.browser.post("/forms/43/template", { templateId: "99" })).status,
+    422,
+  );
+
+  await t.browser.post("/templates/2/default");
+  assert.equal(t.settings.get().defaultTemplateId, 2);
+  assert.equal(
+    (await t.browser.post("/templates/2/remove", { confirm: "1" })).status,
+    422,
+  ); // the default cannot be removed
+  await t.browser.post("/templates/1/default");
+  assert.equal((await t.browser.post("/templates/2/remove")).status, 422); // not confirmed
+  assert.equal(
+    (await t.browser.post("/templates/2/remove", { confirm: "1" })).status,
+    303,
+  );
+  assert.equal(template(t, 2), undefined);
+  assert.equal(t.settings.form(43)!.templateId, null); // back to the default
 });
 
 test("preview renders sample data, warns about unknown placeholders and does not save", async () => {
   const t = await startApp();
-  const res = await t.browser.post("/template/preview", {
+  const res = await t.browser.post("/templates/preview", {
+    id: "1",
+    name: "Standard",
     subject: "Hi {name}",
     body: "<p>{signup_type}</p>{answers}",
   });
@@ -589,12 +770,12 @@ test("preview renders sample data, warns about unknown placeholders and does not
   assert.match(res.html, /Hi Max Mustermann/);
   assert.match(res.html, /Unbekannte Platzhalter: \{signup_type\}/);
   assert.match(res.html, /Hotelzimmer/);
-  assert.equal(t.settings.get().subject, "Deine Anmeldung ist eingegangen");
+  assert.equal(template(t, 1)!.subject, "Deine Anmeldung ist eingegangen");
 });
 
 test("test mail goes through the configured mailer", async () => {
   const t = await startApp();
-  const res = await t.browser.post("/template/test", {
+  const res = await t.browser.post("/templates/test", {
     subject: "Betreff {name}",
     body: "<p>Body</p>",
     to: "me@example.org",
@@ -608,7 +789,7 @@ test("test mail goes through the configured mailer", async () => {
 
   assert.equal(
     (
-      await t.browser.post("/template/test", {
+      await t.browser.post("/templates/test", {
         subject: "s",
         body: "b",
         to: "nope",
@@ -617,7 +798,7 @@ test("test mail goes through the configured mailer", async () => {
     400,
   );
   t.mailer.sendError = new Error("relay denied");
-  const failed = await t.browser.post("/template/test", {
+  const failed = await t.browser.post("/templates/test", {
     subject: "s",
     body: "b",
     to: "me@example.org",

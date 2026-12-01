@@ -1,5 +1,7 @@
-# Handlebars templates: prettier's HTML parser treats {{#if}}/{{#each}} as text and mangles them.
-src/web/templates/
+# The default mail text is kept exactly as written (it is copied into new templates).
 src/mail/default-body.html
+# Handlebars blocks inside a tag ({{#if x}} class="cur"{{/if}}) do not parse as HTML.
+src/web/templates/layout.html
+src/web/templates/partials/options.html
 data/
 coverage/

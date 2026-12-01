@@ -1,7 +1,20 @@
 // All persistent state lives in one SQLite file (node:sqlite, built into Node): the signup queue,
-// key/value data (settings, watermark, admin password hash) and login sessions.
+// key/value data (settings, per-form watermarks, admin password hash) and login sessions.
 // Nothing important is kept in memory, so the process can be killed and restarted at any time.
 import { DatabaseSync } from "node:sqlite";
+import { migrateDatabase } from "./migrate.ts";
+import { transaction } from "./util.ts";
+
+/** Key/value entries that exist once per form (poll). */
+const FORM_KVS = [
+  "watermark",
+  "first_run_done",
+  "last_poll",
+  "activated",
+] as const;
+export type FormKv = (typeof FORM_KVS)[number];
+export const formKey = (name: FormKv, pollId: number): string =>
+  `${name}:${pollId}`;
 
 export type Status = "pending" | "sending" | "sent" | "failed" | "skipped";
 
@@ -15,6 +28,7 @@ export interface SignupFields {
 
 export interface Signup {
   id: number;
+  pollId: number;
   key: string;
   email: string;
   name: string;
@@ -40,12 +54,14 @@ export interface NewSignup {
 /** How long a row may stay in "sending" before the UI asks a human to check it. */
 export const STALE_SENDING_MS = 2 * 60_000;
 
+// vIDs are only unique per poll, so the dedup key is (poll_id, key).
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS signups (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  key           TEXT NOT NULL UNIQUE,
+  poll_id       INTEGER NOT NULL,
+  key           TEXT NOT NULL,
   email         TEXT NOT NULL,
   name          TEXT NOT NULL DEFAULT '',
   fields_json   TEXT NOT NULL DEFAULT '{}',
@@ -55,20 +71,34 @@ CREATE TABLE IF NOT EXISTS signups (
   sending_since INTEGER NOT NULL DEFAULT 0,
   created_at    INTEGER NOT NULL,
   sent_at       INTEGER NOT NULL DEFAULT 0,
-  error         TEXT NOT NULL DEFAULT ''
+  error         TEXT NOT NULL DEFAULT '',
+  UNIQUE (poll_id, key)
 );
 CREATE INDEX IF NOT EXISTS signups_status ON signups(status, next_try_at);
 CREATE INDEX IF NOT EXISTS signups_email ON signups(email, sent_at);
+CREATE INDEX IF NOT EXISTS signups_poll ON signups(poll_id, id);
 `;
 
 const COLS =
-  "id, key, email, name, fields_json, status, attempts, next_try_at, sending_since, created_at, sent_at, error";
+  "poll_id, id, key, email, name, fields_json, status, attempts, next_try_at, sending_since, created_at, sent_at, error";
 
 type Row = Record<string, string | number | null>;
+
+/** Adds up per-status counts (e.g. of several polls). */
+export function sumCounts(
+  all: Iterable<Record<string, number>>,
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const c of all)
+    for (const [status, n] of Object.entries(c))
+      out[status] = (out[status] ?? 0) + n;
+  return out;
+}
 
 function toSignup(r: Row): Signup {
   return {
     id: Number(r.id),
+    pollId: Number(r.poll_id),
     key: String(r.key),
     email: String(r.email),
     name: String(r.name),
@@ -92,6 +122,12 @@ export class Store {
     this.#db.exec(
       "PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;",
     );
+    try {
+      migrateDatabase(this.#db); // databases of older versions (see migrate.ts)
+    } catch (err) {
+      this.#db.close();
+      throw err;
+    }
     this.#db.exec(SCHEMA);
   }
 
@@ -99,17 +135,8 @@ export class Store {
     this.#db.close();
   }
 
-  /** Runs fn inside one transaction: everything is stored, or nothing. */
   #tx<T>(fn: () => T): T {
-    this.#db.exec("BEGIN IMMEDIATE");
-    try {
-      const result = fn();
-      this.#db.exec("COMMIT");
-      return result;
-    } catch (err) {
-      this.#db.exec("ROLLBACK");
-      throw err;
-    }
+    return transaction(this.#db, fn);
   }
 
   // ---- key/value ----
@@ -128,31 +155,37 @@ export class Store {
       .run(key, value);
   }
 
-  /** Start time (ms) of the last successful poll, or null. */
-  watermark(): number | null {
-    const v = this.getKv("watermark");
+  /** Start time (ms) of the last successful poll of this form, or null. */
+  watermark(pollId: number): number | null {
+    const v = this.getKv(formKey("watermark", pollId));
     return v === null ? null : Number(v);
   }
 
-  firstRunDone(): boolean {
-    return this.getKv("first_run_done") === "1";
+  firstRunDone(pollId: number): boolean {
+    return this.getKv(formKey("first_run_done", pollId)) === "1";
   }
 
   // ---- queue ----
 
   /**
-   * Inserts new submissions and advances the watermark in ONE transaction. Known keys are ignored,
-   * which makes re-polling (overlap) harmless. Returns how many rows were really new.
+   * Inserts new submissions of one poll and advances its watermark in ONE transaction. Known keys are
+   * ignored, which makes re-polling (overlap) harmless. Returns how many rows were really new.
    */
-  addSignups(items: NewSignup[], watermarkMs: number, nowMs: number): number {
+  addSignups(
+    pollId: number,
+    items: NewSignup[],
+    watermarkMs: number,
+    nowMs: number,
+  ): number {
     return this.#tx(() => {
       const insert = this.#db.prepare(
-        `INSERT INTO signups(key, email, name, fields_json, status, error, created_at)
-         VALUES(?, ?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO NOTHING`,
+        `INSERT INTO signups(poll_id, key, email, name, fields_json, status, error, created_at)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(poll_id, key) DO NOTHING`,
       );
       let added = 0;
       for (const it of items) {
         const res = insert.run(
+          pollId,
           it.key,
           it.email,
           it.name,
@@ -163,25 +196,27 @@ export class Store {
         );
         added += Number(res.changes);
       }
-      this.setKv("watermark", String(watermarkMs));
-      this.setKv("first_run_done", "1");
+      this.setKv(formKey("watermark", pollId), String(watermarkMs));
+      this.setKv(formKey("first_run_done", pollId), "1");
       return added;
     });
   }
 
   /**
-   * Atomically takes the oldest due pending row and marks it "sending". Rows already in "sending"
-   * (e.g. left over from a crash) are never claimed again: we cannot know whether their mail went
-   * out, so a human decides in the admin UI.
+   * Atomically takes the oldest due pending row of the given polls and marks it "sending". Rows already
+   * in "sending" (e.g. left over from a crash) are never claimed again: we cannot know whether their
+   * mail went out, so a human decides in the admin UI.
    */
-  claim(nowMs: number): Signup | null {
+  claim(nowMs: number, pollIds: number[]): Signup | null {
+    if (pollIds.length === 0) return null;
     const r = this.#db
       .prepare(
         `UPDATE signups SET status = 'sending', sending_since = ?, attempts = attempts + 1
-       WHERE id = (SELECT id FROM signups WHERE status = 'pending' AND next_try_at <= ? ORDER BY id LIMIT 1)
+       WHERE id = (SELECT id FROM signups WHERE status = 'pending' AND next_try_at <= ?
+                   AND poll_id IN (SELECT value FROM json_each(?)) ORDER BY id LIMIT 1)
        RETURNING ${COLS}`,
       )
-      .get(nowMs, nowMs) as Row | undefined;
+      .get(nowMs, nowMs, JSON.stringify(pollIds)) as Row | undefined;
     return r ? toSignup(r) : null;
   }
 
@@ -241,28 +276,59 @@ export class Store {
     return Number(r.n);
   }
 
-  counts(): Record<string, number> {
+  // Only plain "?" placeholders: Node 24.0 does not bind positional arguments to numbered ones ("?1").
+
+  /** Rows per status of every poll, in one query. */
+  countsByPoll(): Map<number, Record<string, number>> {
     const rows = this.#db
-      .prepare("SELECT status, COUNT(*) AS n FROM signups GROUP BY status")
+      .prepare(
+        "SELECT poll_id, status, COUNT(*) AS n FROM signups GROUP BY poll_id, status",
+      )
       .all() as Row[];
-    return Object.fromEntries(rows.map((r) => [String(r.status), Number(r.n)]));
+    const out = new Map<number, Record<string, number>>();
+    for (const r of rows) {
+      const c = out.get(Number(r.poll_id)) ?? {};
+      c[String(r.status)] = Number(r.n);
+      out.set(Number(r.poll_id), c);
+    }
+    return out;
   }
 
-  /** Newest rows first, optionally filtered by status ('' = all); skips the first `offset` rows. */
-  list(status: string, limit: number, offset = 0): Signup[] {
-    const rows = (
-      status
-        ? this.#db
-            .prepare(
-              `SELECT ${COLS} FROM signups WHERE status = ? ORDER BY id DESC LIMIT ? OFFSET ?`,
-            )
-            .all(status, limit, offset)
-        : this.#db
-            .prepare(
-              `SELECT ${COLS} FROM signups ORDER BY id DESC LIMIT ? OFFSET ?`,
-            )
-            .all(limit, offset)
-    ) as Row[];
+  /** Rows per status, over all polls or for one poll. */
+  counts(pollId: number | null = null): Record<string, number> {
+    const byPoll = this.countsByPoll();
+    return pollId === null
+      ? sumCounts(byPoll.values())
+      : (byPoll.get(pollId) ?? {});
+  }
+
+  /**
+   * Newest rows first, optionally filtered by status ('' = all) and poll (null = all);
+   * skips the first `offset` rows.
+   */
+  list(
+    status: string,
+    limit: number,
+    offset = 0,
+    pollId: number | null = null,
+  ): Signup[] {
+    // Only the filters that are set, so SQLite can use the status or poll index.
+    const where: string[] = [];
+    const args: (string | number)[] = [];
+    if (status) {
+      where.push("status = ?");
+      args.push(status);
+    }
+    if (pollId !== null) {
+      where.push("poll_id = ?");
+      args.push(pollId);
+    }
+    const rows = this.#db
+      .prepare(
+        `SELECT ${COLS} FROM signups ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+         ORDER BY id DESC LIMIT ? OFFSET ?`,
+      )
+      .all(...args, limit, offset) as Row[];
     return rows.map(toSignup);
   }
 
@@ -276,13 +342,12 @@ export class Store {
     return Number(r.n);
   }
 
-  /** For a poll switch: deletes every signup and the per-poll state, so the new poll starts from scratch. */
-  clearPollData(): void {
+  /** For removing a form: deletes its signups and per-poll state, so adding it again starts from scratch. */
+  clearPollData(pollId: number): void {
     this.#tx(() => {
-      this.#db.exec("DELETE FROM signups");
-      this.#db.exec(
-        "DELETE FROM kv WHERE k IN ('watermark', 'first_run_done', 'last_poll', 'activated')",
-      );
+      this.#db.prepare("DELETE FROM signups WHERE poll_id = ?").run(pollId);
+      const del = this.#db.prepare("DELETE FROM kv WHERE k = ?");
+      for (const k of FORM_KVS) del.run(formKey(k, pollId));
     });
   }
 

@@ -2,7 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { Store, type NewSignup } from "../src/core/store.ts";
-import { Settings } from "../src/core/settings.ts";
+import {
+  Settings,
+  newForm,
+  type FormConfig,
+  type SettingsData,
+} from "../src/core/settings.ts";
 import { Sender, backoffMs } from "../src/mail/sender.ts";
 import type { Mailer, OutgoingMail } from "../src/mail/mailer.ts";
 import { tempDir } from "./helpers.ts";
@@ -22,19 +27,26 @@ class FakeMailer implements Mailer {
   }
 }
 
-function setup(patch = {}) {
+const P = 1;
+
+function setup(
+  patch: Partial<SettingsData> = {},
+  formPatch: Partial<FormConfig> = {},
+) {
   const store = new Store(join(tempDir(), "t.db"));
   const settings = new Settings(store);
   settings.update({
     apiKey: "k",
-    pollId: 1,
-    emailVar: "V76",
     smtpHost: "h",
     fromEmail: "a@b.de",
-    enabled: true,
     maxAttempts: 3,
     perAddressCap: 0,
     ...patch,
+  });
+  settings.addForm({
+    ...newForm(P, "Form", [], { emailVar: "V76" }),
+    enabled: true,
+    ...formPatch,
   });
   const mailer = new FakeMailer();
   const clock = { now: T0 };
@@ -49,8 +61,10 @@ function setup(patch = {}) {
     email: string,
     name = "Anna Müller",
     extra: Partial<NewSignup> = {},
+    pollId = P,
   ) =>
     store.addSignups(
+      pollId,
       [
         {
           key,
@@ -74,11 +88,11 @@ function setup(patch = {}) {
   return { store, settings, mailer, clock, sender, add, status };
 }
 
-test("idle when the queue is empty or the mailer is disabled", async () => {
+test("idle when the queue is empty or the form is paused", async () => {
   const t = setup();
   assert.equal(await t.sender.sendNext(), false);
   t.add("id:1", "a@x.de");
-  t.settings.update({ enabled: false });
+  t.settings.updateForm(P, { enabled: false });
   assert.equal(await t.sender.sendNext(), false);
   assert.equal(t.status("id:1").status, "pending");
 });
@@ -88,7 +102,9 @@ test("sends the rendered mail with sender, recipient and answers table, then mar
     fromName: "Event Team",
     replyTo: "help@x.de",
     siteUrl: "https://x.de",
-    subject: "Hallo {first_name}",
+  });
+  t.settings.updateTemplate(1, {
+    subject: "Hallo {first_name}", // the form uses the default template
     body: "<p>{name}</p>{answers}",
   });
   t.add("id:1", "anna@x.de");
@@ -180,6 +196,38 @@ test("per-address cap skips excess mails to one address only", async () => {
   assert.equal(t.mailer.sent.length, 3);
   assert.equal(t.status("id:3").status, "skipped");
   assert.match(t.status("id:3").error, /2/);
+});
+
+test("a form with a chosen template uses it, the others the default; a paused form's rows wait", async () => {
+  const t = setup();
+  t.settings.updateTemplate(1, { subject: "Sommer {first_name}" });
+  const ws = t.settings.addTemplate("Workshop", "Workshop {first_name}", "");
+  t.settings.addForm({
+    ...newForm(2, "Workshop", [], { emailVar: "V76" }),
+    templateId: ws,
+    enabled: true,
+  });
+  t.add("id:1", "a@x.de", "Anna Müller", {}, 2);
+  t.add("id:1", "b@x.de", "Anna Müller", {}, P);
+  await t.sender.sendNext();
+  await t.sender.sendNext();
+  assert.deepEqual(
+    t.mailer.sent.map((m) => [m.to, m.subject]),
+    [
+      ["a@x.de", "Workshop Anna"],
+      ["b@x.de", "Sommer Anna"],
+    ],
+  );
+
+  t.settings.updateForm(2, { enabled: false });
+  t.add("id:2", "c@x.de", "C", {}, 2);
+  t.add("id:2", "d@x.de", "D", {}, P);
+  await t.sender.sendNext();
+  assert.equal(await t.sender.sendNext(), false);
+  assert.deepEqual(
+    t.mailer.sent.map((m) => m.to),
+    ["a@x.de", "b@x.de", "d@x.de"],
+  );
 });
 
 test("backoff doubles from 30s and caps at 30 minutes", () => {
