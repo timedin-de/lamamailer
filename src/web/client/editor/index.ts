@@ -1,9 +1,14 @@
 // The visual mail editor (TipTap) on the "Mail-Texte" page. It replaces the HTML textarea, which stays the form
 // field: the server always receives plain HTML with {placeholders}. The mail layout (width, font) is added by
-// the server, so the editor only holds the content.
+// the server. Inline and block styles stay editable (styles.ts); HTML it cannot edit (CSS, tables, images) is
+// kept as locked blocks that show how they look (raw-html.ts), and <style> rules apply inside it (scoped-css.ts).
 import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
-import { placeholderNode, toEditorHtml, toMailHtml } from "./placeholder.ts";
+import { toEditorHtml, toMailHtml } from "./convert.ts";
+import { placeholderNode } from "./placeholder.ts";
+import { rawBlock, rawInline } from "./raw-html.ts";
+import { applyMailCss } from "./scoped-css.ts";
+import { blockStyles, keptInline, styledBox, styledSpan } from "./styles.ts";
 import { createToolbar } from "./toolbar.ts";
 
 export function setupMailEditor(): void {
@@ -32,15 +37,25 @@ export function setupMailEditor(): void {
     element: mount,
     extensions: [
       StarterKit.configure({
-        heading: { levels: [1, 2, 3] },
+        // all levels, so <h4>-<h6> written under "HTML bearbeiten" are not saved as paragraphs
+        heading: { levels: [1, 2, 3, 4, 5, 6] },
         code: false,
         codeBlock: false,
-        blockquote: false,
-        horizontalRule: false,
         strike: false,
-        link: { openOnClick: false, autolink: true },
+        // keep links as written: no target/rel added
+        link: {
+          openOnClick: false,
+          autolink: true,
+          HTMLAttributes: { target: null, rel: null },
+        },
       }),
       placeholderNode(labels),
+      rawBlock,
+      rawInline,
+      blockStyles,
+      styledSpan,
+      keptInline,
+      styledBox,
     ],
     content: toEditorHtml(textarea.value),
     editorProps: {
@@ -49,12 +64,9 @@ export function setupMailEditor(): void {
       transformPastedHTML: () => "",
     },
   });
+  applyMailCss(editor, mount);
 
-  // "HTML bearbeiten" for advanced users: the textarea itself. Text the editor cannot keep (styles, tables, ...)
-  // is only editable there, so nothing gets lost.
-  const htmlOnly = /<(style|script|table|iframe|object|embed|form)\b/i.test(
-    textarea.value,
-  );
+  // "HTML bearbeiten" for advanced users: the textarea itself, e.g. to change a locked block.
   let htmlMode = false;
   const toggle = document.createElement("button");
   toggle.type = "button";
@@ -72,12 +84,7 @@ export function setupMailEditor(): void {
     toggle.title = on ? "" : "Für Fortgeschrittene";
   }
   toggle.addEventListener("click", () => setHtmlMode(!htmlMode));
-  setHtmlMode(htmlOnly);
-  if (htmlOnly) {
-    toggle.disabled = true;
-    toggle.title =
-      "Dieser Text enthält HTML (z. B. Tabellen oder Styles), das nur hier bearbeitet werden kann.";
-  }
+  setHtmlMode(false);
 
   textarea.form?.addEventListener("submit", () => {
     if (!htmlMode) textarea.value = toMailHtml(editor.getHTML());
