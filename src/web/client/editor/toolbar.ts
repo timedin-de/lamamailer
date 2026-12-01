@@ -40,6 +40,17 @@ const TOOLS: (Tool | "|")[] = [
     active: (e) => e.isActive("orderedList"),
   },
   {
+    label: "❝ Zitat",
+    title: "Hervorgehobener Absatz",
+    run: (e) => e.chain().focus().toggleBlockquote().run(),
+    active: (e) => e.isActive("blockquote"),
+  },
+  {
+    label: "― Linie",
+    title: "Trennlinie einfügen",
+    run: (e) => e.chain().focus().setHorizontalRule().run(),
+  },
+  {
     label: "Link",
     title: "Markierten Text verlinken",
     run: (e) => {

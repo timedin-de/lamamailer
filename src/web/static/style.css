@@ -469,8 +469,74 @@ td .row-actions {
 .editor .ProseMirror p {
   margin: 0 0 0.8rem;
 }
-.editor .ProseMirror .ph.ProseMirror-selectednode {
+.editor .ProseMirror .ph.ProseMirror-selectednode,
+.editor .ProseMirror .raw.ProseMirror-selectednode {
   outline: 2px solid var(--accent);
+}
+/* HTML kept unchanged (styles, tables, images): shown as a locked placeholder */
+.editor .raw {
+  background: repeating-linear-gradient(
+    -45deg,
+    #f3f4f6,
+    #f3f4f6 6px,
+    #eceef1 6px,
+    #eceef1 12px
+  );
+  color: var(--muted);
+  border: 1px dashed #b8c0c8;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  font-family: system-ui, sans-serif;
+  cursor: grab;
+}
+.editor .raw-block {
+  display: block;
+  padding: 0.5rem 0.75rem;
+  margin: 0 0 0.8rem;
+}
+.editor .raw-block::before,
+.editor .raw-inline::before {
+  content: "🔒 ";
+}
+.editor .raw-inline {
+  padding: 0 0.35rem;
+  white-space: nowrap;
+}
+/* locked HTML shown as it looks (tables, images): a thin frame marks it as not editable here */
+.editor .raw-view {
+  outline: 1px dashed #b8c0c8;
+  outline-offset: 2px;
+  cursor: grab;
+  position: relative;
+}
+.editor .raw-view::before {
+  position: absolute;
+  top: -0.7rem;
+  right: 0.2rem;
+  font-size: 0.7rem;
+  line-height: 1;
+  padding: 0.1rem;
+  background: #fff;
+  border-radius: 4px;
+}
+.editor .raw-view.raw-block {
+  display: block;
+  margin: 0 0 0.8rem;
+}
+.editor .raw-view img {
+  max-width: 100%;
+  vertical-align: middle;
+}
+/* a <div> box around editable content */
+.editor .ProseMirror div:not(.raw):not(.raw-view) {
+  outline: 1px dotted #d5dbe1;
+  outline-offset: 3px;
+}
+.editor .ProseMirror blockquote {
+  border-left: 3px solid var(--line);
+  margin: 0 0 0.8rem;
+  padding-left: 0.8rem;
+  color: var(--muted);
 }
 .toolbar + .editor + textarea {
   border-radius: 0 0 8px 8px;

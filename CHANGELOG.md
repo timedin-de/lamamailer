@@ -24,7 +24,9 @@ All notable changes to lamamailer are documented here. The format follows
   variable names. A form's fields and mail text are saved with one button.
 - Mail texts are edited in a visual editor (bold, headings, lists, links) with buttons that insert personal details
   as named chips ("Vorname", "Alle Antworten"); pasted text arrives without formatting. "HTML bearbeiten" stays
-  available for advanced users.
+  available for advanced users. Styled HTML keeps working in the editor: inline and block styles (`style`, `class`,
+  `<div>` boxes, `<font>`) stay editable and visible, `<style>` rules apply in the editor, and what it cannot edit
+  (tables, images, CSS, scripts) is kept unchanged as a locked block that shows how it looks.
 - The settings page starts with an overview of what is set up, explains every field and fills in the usual SMTP
   port for the chosen encryption.
 
