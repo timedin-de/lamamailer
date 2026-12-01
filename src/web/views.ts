@@ -1,5 +1,8 @@
 // Server-rendered HTML pages (German UI). The markup lives in ./templates/*.html (Handlebars); this file only
 // prepares the data. {{value}} is HTML-escaped by Handlebars; {{{raw}}} is used only for the page body in layout.html.
+//
+// Everything except the settings page is written for non-technical users: plain German, no variable names, no raw
+// error codes up front (technical details only behind "Technische Details").
 import { readFileSync } from "node:fs";
 import Handlebars from "handlebars";
 import type {
@@ -7,7 +10,7 @@ import type {
   MailTemplate,
   SettingsData,
 } from "../core/settings.ts";
-import type { Signup } from "../core/store.ts";
+import { STALE_FILTER, type Signup, type Status } from "../core/store.ts";
 import type { FieldChoice, LamaPoll } from "../core/types.ts";
 
 const hbs = Handlebars.create();
@@ -55,6 +58,28 @@ const opt = (value: string, label: string, selected: boolean): Option => ({
   selected,
 });
 
+type Tone = "ok" | "warn" | "bad" | "info" | "";
+
+const plural = (n: number, one: string, many: string) =>
+  `${n} ${n === 1 ? one : many}`;
+
+// ---------- time ----------
+
+const dateTime = (ms: number) =>
+  new Date(ms).toLocaleString("de-DE", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+
+/** "gerade eben", "vor 5 Min.", "vor 3 Std.", else the date. */
+export function ago(ms: number, now: number): string {
+  const min = Math.round((now - ms) / 60_000);
+  if (min < 1) return "gerade eben";
+  if (min < 60) return `vor ${min} Min.`;
+  if (min < 24 * 60) return `vor ${Math.round(min / 60)} Std.`;
+  return `am ${dateTime(ms)}`;
+}
+
 // ---------- setup / login ----------
 
 export const setupPage = (error?: string): string =>
@@ -84,6 +109,7 @@ export interface FormCard {
   counts: Record<string, number>;
 }
 export interface DashboardView {
+  now: number;
   missing: string[]; // global settings still missing
   forms: FormCard[];
   counts: Record<string, number>; // of the list below (all forms or the filtered one)
@@ -96,6 +122,74 @@ export interface DashboardView {
   error?: string;
 }
 
+const STATUS: Record<Status, { label: string; tone: Tone }> = {
+  sent: { label: "Gesendet", tone: "ok" },
+  pending: { label: "Wartet auf Versand", tone: "info" },
+  sending: { label: "Wird gesendet", tone: "info" },
+  failed: { label: "Fehlgeschlagen", tone: "bad" },
+  skipped: { label: "Übersprungen", tone: "" },
+};
+const STATUS_ORDER: Status[] = [
+  "sent",
+  "pending",
+  "sending",
+  "failed",
+  "skipped",
+];
+const STALE = { label: "Unklar", tone: "warn" as Tone };
+
+const FORM_STATE: Record<DashState, { label: string; tone: Tone }> = {
+  active: { label: "Aktiv", tone: "ok" },
+  paused: { label: "Pausiert", tone: "warn" },
+  ready: { label: "Bereit zum Start", tone: "info" },
+  unconfigured: { label: "Noch nicht fertig", tone: "" },
+};
+
+/** What a form still needs, in words a non-technical user understands. */
+const FORM_MISSING: Record<string, string> = {
+  "E-Mail-Feld": "in welcher Frage die E-Mail-Adresse steht",
+};
+
+/**
+ * Why a row has its status, in plain words; `tech` is the raw message for "Technische Details" (or undefined
+ * when the plain text already says everything).
+ */
+export function reasonFor(r: Signup & { stale: boolean }): {
+  text: string;
+  tech?: string;
+} | null {
+  const e = r.error;
+  if (r.stale)
+    return {
+      text: "Das Senden wurde unterbrochen. Ob die Mail angekommen ist, ist unklar.",
+    };
+  if (!e) return null;
+  if (e === "confirmed manually")
+    return { text: "Von Hand als angekommen bestätigt." };
+  if (e.includes("ungültige oder fehlende E-Mail-Adresse"))
+    return { text: "Die E-Mail-Adresse ist ungültig oder fehlt." };
+  if (e.includes("vor dem ersten Start"))
+    return {
+      text: "War schon vor dem Start da und wird darum nicht angeschrieben.",
+    };
+  if (e.includes("Mails/Stunde"))
+    return {
+      text: "Zu viele Mails an diese Adresse in kurzer Zeit (Schutz vor Missbrauch).",
+      tech: e,
+    };
+  if (r.status === "pending")
+    return {
+      text: "Das Senden hat nicht geklappt. Es wird automatisch noch einmal versucht.",
+      tech: e,
+    };
+  if (/^5\d\d\b/.test(e.trim()))
+    return {
+      text: "Der Empfänger-Server hat die Mail abgelehnt. Vielleicht gibt es die Adresse nicht.",
+      tech: e,
+    };
+  return { text: "Die Mail konnte nicht gesendet werden.", tech: e };
+}
+
 /** Dashboard URL keeping the filters. */
 function dashUrl(filter: string, form: number | null, page?: number): string {
   const q = new URLSearchParams();
@@ -105,38 +199,63 @@ function dashUrl(filter: string, form: number | null, page?: number): string {
   return `/?${q}`;
 }
 
-const fmt = (ms: number) => (ms ? new Date(ms).toLocaleString("de-DE") : "–");
-const countList = (c: Record<string, number>) =>
-  Object.entries(c).map(([status, n]) => ({ status, n }));
+/** Counts as "Gesendet (3)" links in a fixed order; only statuses that occur. */
+const statusLinks = (
+  c: Record<string, number>,
+  form: number | null,
+  current?: string,
+) =>
+  STATUS_ORDER.filter((s) => c[s]).map((s) => ({
+    label: STATUS[s].label,
+    n: c[s],
+    tone: STATUS[s].tone,
+    url: dashUrl(s, form),
+    cur: s === current,
+  }));
 
 export function dashboardPage(v: DashboardView): string {
+  const total = Object.values(v.counts).reduce((a, b) => a + b, 0);
   return render(
     "dashboard",
     "Übersicht",
     {
-      ...v,
-      // Forms are added on their own page; the rest of `missing` is set on the settings page.
-      needsForm: v.forms.length === 0,
-      needsSettings: v.missing.length > (v.forms.length === 0 ? 1 : 0),
+      error: v.error,
+      // "Formular" is not an admin task: an empty form list gets its own invitation below
+      missing: v.missing.filter((m) => m !== "Formular"),
+      noForms: v.forms.length === 0,
       forms: v.forms.map((f) => ({
-        ...f,
+        pollId: f.pollId,
+        title: f.title,
         is: { [f.state]: true },
-        lastPoll: f.lastPoll && {
-          ...f.lastPoll,
-          at: fmt(f.lastPoll.at),
-          fetched: f.lastPoll.fetched ?? 0,
-          added: f.lastPoll.added ?? 0,
-        },
-        counts: countList(f.counts),
-        filtered: f.pollId === v.form,
-        url: dashUrl("", f.pollId),
+        // Started, but settings or fields went missing afterwards: queued mails still go out, nothing new is fetched.
+        notReady: f.state === "active" && !f.ready,
+        badge: FORM_STATE[f.state],
+        missing: f.missing.map((m) => FORM_MISSING[m] ?? m),
+        lastPoll: (f.state === "active" || f.state === "paused") &&
+          f.lastPoll && {
+            ok: f.lastPoll.ok,
+            ago: ago(f.lastPoll.at, v.now),
+            added: f.lastPoll.added
+              ? plural(f.lastPoll.added, "neue Anmeldung", "neue Anmeldungen")
+              : "",
+            error: f.lastPoll.error,
+          },
+        stats: statusLinks(f.counts, f.pollId),
       })),
-      formTitle: v.forms.find((f) => f.pollId === v.form)?.title,
-      showAll: v.filter !== "" || v.form !== null,
-      counts: countList(v.counts).map((c) => ({
-        ...c,
-        url: dashUrl(c.status, v.form),
-      })),
+      staleCount: v.staleCount,
+      staleMails: plural(v.staleCount, "Mail", "Mails"),
+      staleOne: v.staleCount === 1,
+      staleUrl: dashUrl(STALE_FILTER, null),
+      formOptions: v.forms.length > 1 && [
+        opt("", "Alle Formulare", v.form === null),
+        ...v.forms.map((f) =>
+          opt(String(f.pollId), f.title, f.pollId === v.form),
+        ),
+      ],
+      filter: v.filter,
+      allUrl: dashUrl("", v.form),
+      total,
+      chips: statusLinks(v.counts, v.form, v.filter),
       pager: v.pages > 1 && {
         page: v.page,
         pages: v.pages,
@@ -144,16 +263,23 @@ export function dashboardPage(v: DashboardView): string {
         next: v.page < v.pages && dashUrl(v.filter, v.form, v.page + 1),
       },
       rows: v.rows.map((r) => ({
-        ...r,
-        createdAt: fmt(r.createdAt),
+        id: r.id,
+        name: r.name,
+        email: r.email,
+        formTitle: r.formTitle,
+        createdAt: dateTime(r.createdAt),
+        status: r.stale ? STALE : STATUS[r.status],
+        reason: reasonFor(r),
+        stale: r.stale,
         canRetry: r.stale || r.status === "failed" || r.status === "skipped",
       })),
+      showFormColumn: v.forms.length > 1 && v.form === null,
     },
     "dashboard",
   );
 }
 
-// ---------- settings ----------
+// ---------- settings (admin) ----------
 
 export interface SettingsView {
   s: SettingsData; // secrets already masked
@@ -162,16 +288,16 @@ export interface SettingsView {
 }
 
 const NOTICES: Record<string, string> = {
-  key: "API-Schlüssel gespeichert.",
-  formAdded: "Formular hinzugefügt. Starten Sie es auf der Übersicht.",
+  key: "API-Schlüssel gespeichert und geprüft.",
+  formAdded:
+    "Formular hinzugefügt. Prüfen Sie unten die Angaben und starten Sie es dann auf der Übersicht.",
   formRemoved: "Formular entfernt.",
-  fields: "Felder gespeichert.",
-  formTemplate: "Mail-Text des Formulars gespeichert.",
-  defaultTemplate: "Als Standard-Text festgelegt.",
+  formSaved: "Gespeichert.",
+  defaultTemplate: "Das ist jetzt der Standard-Text.",
   templateRemoved: "Mail-Text gelöscht.",
   refresh: "Fragen neu geladen.",
   advanced: "Erweiterte Einstellungen gespeichert.",
-  smtp: "SMTP-Einstellungen gespeichert.",
+  smtp: "E-Mail-Versand gespeichert. Tipp: Mit „Verbindung testen“ prüfen.",
   sending: "Versand-Regeln gespeichert.",
   saved: "Gespeichert.",
   password: "Passwort geändert.",
@@ -188,14 +314,22 @@ export function settingsPage(v: SettingsView): string {
       s,
       notice: v.notice,
       error: v.error,
+      status: {
+        lamapoll: s.apiKey !== "",
+        mail: s.smtpHost !== "" && s.fromEmail !== "",
+      },
       dateFromOptions: [
-        opt("date", "Nur Datum (Standard)", s.dateFromFormat === "date"),
+        opt("date", "Nur Datum (empfohlen)", s.dateFromFormat === "date"),
         opt("datetime", "Datum und Uhrzeit", s.dateFromFormat === "datetime"),
       ],
       securityOptions: [
-        opt("starttls", "STARTTLS (Port 587)", s.smtpSecurity === "starttls"),
-        opt("tls", "TLS (Port 465)", s.smtpSecurity === "tls"),
-        opt("none", "Keine (nur lokal)", s.smtpSecurity === "none"),
+        opt(
+          "starttls",
+          "STARTTLS – üblich, Port 587",
+          s.smtpSecurity === "starttls",
+        ),
+        opt("tls", "SSL/TLS – Port 465", s.smtpSecurity === "tls"),
+        opt("none", "Keine – nur im eigenen Netz", s.smtpSecurity === "none"),
       ],
     },
     "settings",
@@ -229,29 +363,39 @@ export function formsPage(v: FormsView): string {
       pollsLoaded: v.polls !== null, // [] is a successful (empty) answer, not an error
       hasPolls: (v.polls ?? []).length > 0,
       addOptions: notAdded.length > 0 && [
-        opt("", "— bitte wählen —", true),
-        ...notAdded.map((p) =>
-          opt(String(p.id), `${p.name} (#${p.id})`, false),
-        ),
+        opt("", "— Umfrage wählen —", true),
+        ...notAdded.map((p) => opt(String(p.id), p.name ?? `#${p.id}`, false)),
       ],
       forms: v.forms.map(({ form: f, choices }) => {
-        const fieldOptions = (current: string, optional: boolean): Option[] => [
-          ...(optional ? [opt("", "— keines —", current === "")] : []),
+        // Questions by their text; the variable name only where two questions have the same text.
+        const seen = new Map<string, number>();
+        for (const c of choices)
+          seen.set(c.label, (seen.get(c.label) ?? 0) + 1);
+        const label = (c: FieldChoice) =>
+          (seen.get(c.label) ?? 0) > 1 ? `${c.label} (${c.varname})` : c.label;
+        const fieldOptions = (current: string, required: boolean): Option[] => [
+          ...(required
+            ? current === ""
+              ? [opt("", "— bitte wählen —", true)]
+              : []
+            : [opt("", "— nicht verwenden —", current === "")]),
           ...choices.map((c) =>
-            opt(c.varname, `${c.label} · ${c.varname}`, c.varname === current),
+            opt(c.varname, label(c), c.varname === current),
           ),
         ];
         return {
           pollId: f.pollId,
           title: f.title,
-          emailOptions: fieldOptions(f.emailVar, false),
-          firstNameOptions: fieldOptions(f.firstNameVar, true),
-          lastNameOptions: fieldOptions(f.lastNameVar, true),
-          choiceCount: choices.length,
+          enabled: f.enabled,
+          needsEmail: f.emailVar === "",
+          emailOptions: fieldOptions(f.emailVar, true),
+          firstNameOptions: fieldOptions(f.firstNameVar, false),
+          lastNameOptions: fieldOptions(f.lastNameVar, false),
+          noChoices: choices.length === 0,
           templateOptions: [
             opt(
               "",
-              `Standard-Text (${v.defaultTemplateName})`,
+              `Standard-Mail-Text (zurzeit „${v.defaultTemplateName}“)`,
               f.templateId === null,
             ),
             ...v.templates.map((t) =>
@@ -280,6 +424,16 @@ export interface TemplateView {
   preview?: { subject: string; html: string; text: string; unknown: string[] };
 }
 
+/** Insert buttons of the editor: placeholder and its plain name (the editor shows the name as a chip). */
+export const PLACEHOLDERS: { code: string; label: string }[] = [
+  { code: "{first_name}", label: "Vorname" },
+  { code: "{last_name}", label: "Nachname" },
+  { code: "{name}", label: "Ganzer Name" },
+  { code: "{email}", label: "E-Mail-Adresse" },
+  { code: "{answers}", label: "Alle Antworten" },
+  { code: "{site_url}", label: "Website" },
+];
+
 const templateLabel = (t: MailTemplate, defaultId: number) =>
   t.id === defaultId ? `${t.name} (Standard)` : t.name;
 
@@ -289,6 +443,7 @@ export function templatePage(v: TemplateView): string {
     "Mail-Texte",
     {
       ...v,
+      placeholders: PLACEHOLDERS,
       templateOptions: v.templates.map((t) =>
         opt(String(t.id), templateLabel(t, v.defaultId), t.id === v.edit.id),
       ),

@@ -1,8 +1,14 @@
 <h1>Anmelde-Mailer</h1>
+<p class="lead">Bestätigungs-Mails für Ihre LamaPoll-Anmeldungen.</p>
 {{> messages}}
 <form method="post" action="/login" class="card">
   <label
-    >Passwort<input type="password" name="password" autofocus required
+    >Passwort<input
+      type="password"
+      name="password"
+      autocomplete="current-password"
+      autofocus
+      required
   /></label>
-  <p><button>Anmelden</button></p>
+  <div class="actions"><button>Anmelden</button></div>
 </form>

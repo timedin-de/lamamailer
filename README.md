@@ -67,9 +67,14 @@ Mail texts are kept as named templates under _Mail-Texte_. One is the default; e
 pick another template for it under _Formulare_, and several forms can share one template. Changing the default
 template changes every form that has no own choice.
 
-Each template is HTML with placeholders: `{name}` `{first_name}` `{last_name}` `{email}` `{site_url}` `{answers}` (table of all answers,
-decoded to readable labels) and `{field:V60}` (one answer by variable name). The editor has preview (sandboxed), a warning for
-unknown placeholders (e.g. a typo like `{frist_name}`), and "Test-Mail senden".
+Texts are written in a visual editor (TipTap): bold, headings, lists, links, and buttons that insert personal details
+as named chips. Every mail gets the same frame (width, font), so a text only holds its content. Under the hood a
+template is HTML with placeholders: `{name}` `{first_name}` `{last_name}` `{email}` `{site_url}` `{answers}` (table of
+all answers, decoded to readable labels) and `{field:V60}` (one answer by variable name); "HTML bearbeiten" shows it.
+The page has a preview (sandboxed), a warning for unknown placeholders (e.g. a typo like `{frist_name}`), and
+"Test-Mail senden".
+
+Everything except _Einstellungen_ is written for non-technical users; the settings page is for the admin.
 
 ## How it behaves
 

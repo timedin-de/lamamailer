@@ -1,15 +1,17 @@
-<h1>Erster Start: Admin-Passwort festlegen</h1>
+<h1>Willkommen!</h1>
+<p class="lead">Legen Sie zuerst das Passwort für diese Verwaltung fest.</p>
 {{> messages}}
 <form method="post" action="/setup" class="card">
-  <p class="muted">
-    Den Setup-Code finden Sie im Server-Log (Zeile „Setup-Code“). Er schützt
-    davor, dass jemand anderes das Passwort zuerst setzt.
-  </p>
   <label
-    >Setup-Code<input type="text" name="token" autocomplete="off" required
+    >Setup-Code<span class="hint"
+      >Steht im Server-Log in der Zeile „Setup-Code“. Er verhindert, dass jemand
+      anderes das Passwort zuerst festlegt.</span
+    >
+    <input type="text" name="token" autocomplete="off" required
   /></label>
   <label
-    >Passwort (mindestens 8 Zeichen)<input
+    >Passwort<span class="hint">Mindestens 8 Zeichen.</span
+    ><input
       type="password"
       name="password"
       autocomplete="new-password"
@@ -22,5 +24,5 @@
       autocomplete="new-password"
       required
   /></label>
-  <p><button>Festlegen</button></p>
+  <div class="actions"><button>Passwort festlegen</button></div>
 </form>

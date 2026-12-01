@@ -19,7 +19,12 @@ import {
   newForm,
 } from "../core/settings.ts";
 import type { Store } from "../core/store.ts";
-import { formKey, STALE_SENDING_MS, sumCounts } from "../core/store.ts";
+import {
+  formKey,
+  STALE_FILTER,
+  STALE_SENDING_MS,
+  sumCounts,
+} from "../core/store.ts";
 import type { FieldChoice, LamaPoll, LamaQuestion } from "../core/types.ts";
 import { errorMessage, sleep } from "../core/util.ts";
 import { LamaPollClient } from "../lamapoll/client.ts";
@@ -242,14 +247,17 @@ export function createApp(deps: AppDeps) {
       form === null
         ? sumCounts(countsByPoll.values())
         : (countsByPoll.get(form) ?? {});
-    const total = filter
-      ? (counts[filter] ?? 0)
-      : Object.values(counts).reduce((a, b) => a + b, 0);
+    const total =
+      filter === STALE_FILTER
+        ? store.countStale(now(), form)
+        : filter
+          ? (counts[filter] ?? 0)
+          : Object.values(counts).reduce((a, b) => a + b, 0);
     const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
     const page = Math.min(Math.max(1, opts.page ?? 1), pages);
     const titles = new Map(s.forms.map((f) => [f.pollId, f.title]));
     const rows = store
-      .list(filter, PAGE_SIZE, (page - 1) * PAGE_SIZE, form)
+      .list(filter, PAGE_SIZE, (page - 1) * PAGE_SIZE, form, now())
       .map((r) => ({
         ...r,
         stale: store.isStale(r, now()),
@@ -259,6 +267,7 @@ export function createApp(deps: AppDeps) {
       res,
       status,
       v.dashboardPage({
+        now: now(),
         missing,
         forms,
         counts,
@@ -456,42 +465,45 @@ export function createApp(deps: AppDeps) {
         ),
       );
     } catch (e) {
-      return renderForms(res, 502, { error: errorMessage(e) });
+      return renderForms(res, 502, {
+        error: `LamaPoll hat nicht geantwortet. Bitte später noch einmal versuchen. (${errorMessage(e)})`,
+      });
     }
-    res.redirect(303, "/forms?msg=formAdded");
+    res.redirect(303, `/forms?msg=formAdded#form-${id}`);
   });
 
-  app.post("/forms/:pollId/fields", (req, res) => {
+  /** Saves a form's questions (e-mail, name) and its mail template (empty = whatever the default is). */
+  app.post("/forms/:pollId", (req, res) => {
     const f = formOf(req, res);
     if (!f) return;
     const valid = varsOf(f.questions);
     const emailVar = text(req, "emailVar"),
       firstNameVar = text(req, "firstNameVar"),
-      lastNameVar = text(req, "lastNameVar");
+      lastNameVar = text(req, "lastNameVar"),
+      rawTemplate = text(req, "templateId");
+    const template = rawTemplate === "" ? null : templateOf(rawTemplate);
     if (!valid.has(emailVar))
       return renderForms(res, 422, {
-        error: "Bitte ein E-Mail-Feld aus der Liste wählen.",
+        error: "Bitte die Frage wählen, in der die E-Mail-Adresse steht.",
       });
     if (
       (firstNameVar && !valid.has(firstNameVar)) ||
       (lastNameVar && !valid.has(lastNameVar))
-    ) {
-      return renderForms(res, 422, { error: "Ungültiges Namensfeld." });
-    }
-    settings.updateForm(f.pollId, { emailVar, firstNameVar, lastNameVar });
-    res.redirect(303, "/forms?msg=fields");
-  });
-
-  /** Picks the form's mail template; empty = whatever the default is. */
-  app.post("/forms/:pollId/template", (req, res) => {
-    const f = formOf(req, res);
-    if (!f) return;
-    const raw = text(req, "templateId");
-    const t = raw === "" ? null : templateOf(raw);
-    if (t === undefined)
-      return renderForms(res, 422, { error: "Unbekannter Mail-Text." });
-    settings.updateForm(f.pollId, { templateId: t?.id ?? null });
-    res.redirect(303, "/forms?msg=formTemplate");
+    )
+      return renderForms(res, 422, {
+        error: "Bitte für Vor- und Nachname eine Frage aus der Liste wählen.",
+      });
+    if (template === undefined)
+      return renderForms(res, 422, {
+        error: "Diesen Mail-Text gibt es nicht mehr.",
+      });
+    settings.updateForm(f.pollId, {
+      emailVar,
+      firstNameVar,
+      lastNameVar,
+      templateId: template?.id ?? null,
+    });
+    res.redirect(303, `/forms?msg=formSaved#form-${f.pollId}`);
   });
 
   app.post("/forms/:pollId/refresh", async (req, res) => {

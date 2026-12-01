@@ -1,4 +1,5 @@
 <h1>Konto</h1>
+<p class="lead">Das Passwort für diese Verwaltung.</p>
 {{> messages}}
 <form method="post" action="/account/password" class="card">
   <h2>Passwort ändern</h2>
@@ -9,20 +10,16 @@
       autocomplete="current-password"
       required
   /></label>
-  <label
-    >Neues Passwort (mindestens 8 Zeichen)<input
-      type="password"
-      name="next"
-      autocomplete="new-password"
-      required
-  /></label>
-  <label
-    >Neues Passwort wiederholen<input
-      type="password"
-      name="next2"
-      autocomplete="new-password"
-      required
-  /></label>
-  <p><button>Ändern</button></p>
-  <p class="muted">Andere angemeldete Geräte werden abgemeldet.</p>
+  <div class="row">
+    <label
+      >Neues Passwort<span class="hint">Mindestens 8 Zeichen.</span
+      ><input type="password" name="next" autocomplete="new-password" required
+    /></label>
+    <label
+      >Neues Passwort wiederholen<span class="hint">&nbsp;</span
+      ><input type="password" name="next2" autocomplete="new-password" required
+    /></label>
+  </div>
+  <p class="muted">Danach werden alle anderen Geräte abgemeldet.</p>
+  <div class="actions"><button>Passwort ändern</button></div>
 </form>

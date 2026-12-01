@@ -263,6 +263,26 @@ test("list pages with an offset; countStale counts stuck rows across all pages",
   assert.equal(store.countStale(T0 + 3_600_000), 2);
 });
 
+test('the "stale" filter lists only rows stuck in sending, not sends still running', () => {
+  const { store } = open();
+  seed(store, "a@x.de", "b@x.de", "c@x.de");
+  store.addSignups(43, [p("id:9", "d@x.de")], T0, T0);
+  const old = store.claim(T0, [P])!;
+  store.claim(T0, [43]);
+  const now = T0 + 3_600_000;
+  store.claim(now, [P]); // running right now
+  assert.deepEqual(
+    store.list("stale", 10, 0, null, now).map((r) => r.email),
+    ["d@x.de", old.email],
+  );
+  assert.deepEqual(
+    store.list("stale", 10, 0, P, now).map((r) => r.email),
+    [old.email],
+  );
+  assert.equal(store.countStale(now, P), 1);
+  assert.equal(store.countStale(now, 43), 1);
+});
+
 test("sessions are valid until they expire and can be deleted", () => {
   const { store } = open();
   store.createSession("tok", T0 + 1000);

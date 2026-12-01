@@ -53,6 +53,8 @@ export interface NewSignup {
 
 /** How long a row may stay in "sending" before the UI asks a human to check it. */
 export const STALE_SENDING_MS = 2 * 60_000;
+/** Dashboard filter (`?status=stale`): only rows stuck in 'sending' (see isStale), not sends still running. */
+export const STALE_FILTER = "stale";
 
 // vIDs are only unique per poll, so the dedup key is (poll_id, key).
 const SCHEMA = `
@@ -303,19 +305,42 @@ export class Store {
   }
 
   /**
-   * Newest rows first, optionally filtered by status ('' = all) and poll (null = all);
-   * skips the first `offset` rows.
+   * Newest rows first, optionally filtered by status ('' = all, STALE_FILTER = stuck in 'sending' at `nowMs`)
+   * and poll (null = all); skips the first `offset` rows.
    */
   list(
     status: string,
     limit: number,
     offset = 0,
     pollId: number | null = null,
+    nowMs = Date.now(),
   ): Signup[] {
-    // Only the filters that are set, so SQLite can use the status or poll index.
+    const { where, args } = this.#filter(status, pollId, nowMs);
+    const rows = this.#db
+      .prepare(
+        `SELECT ${COLS} FROM signups ${where} ORDER BY id DESC LIMIT ? OFFSET ?`,
+      )
+      .all(...args, limit, offset) as Row[];
+    return rows.map(toSignup);
+  }
+
+  /** Rows stuck in 'sending' (see isStale), over the whole queue or for one poll. */
+  countStale(nowMs: number, pollId: number | null = null): number {
+    const { where, args } = this.#filter(STALE_FILTER, pollId, nowMs);
+    const r = this.#db
+      .prepare(`SELECT COUNT(*) AS n FROM signups ${where}`)
+      .get(...args) as Row;
+    return Number(r.n);
+  }
+
+  /** WHERE clause for list/countStale; only the filters that are set, so SQLite can use the status or poll index. */
+  #filter(status: string, pollId: number | null, nowMs: number) {
     const where: string[] = [];
     const args: (string | number)[] = [];
-    if (status) {
+    if (status === STALE_FILTER) {
+      where.push("status = 'sending' AND ? - sending_since > ?");
+      args.push(nowMs, STALE_SENDING_MS);
+    } else if (status) {
       where.push("status = ?");
       args.push(status);
     }
@@ -323,23 +348,10 @@ export class Store {
       where.push("poll_id = ?");
       args.push(pollId);
     }
-    const rows = this.#db
-      .prepare(
-        `SELECT ${COLS} FROM signups ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
-         ORDER BY id DESC LIMIT ? OFFSET ?`,
-      )
-      .all(...args, limit, offset) as Row[];
-    return rows.map(toSignup);
-  }
-
-  /** Rows stuck in 'sending' (see isStale), over the whole queue. */
-  countStale(nowMs: number): number {
-    const r = this.#db
-      .prepare(
-        "SELECT COUNT(*) AS n FROM signups WHERE status = 'sending' AND ? - sending_since > ?",
-      )
-      .get(nowMs, STALE_SENDING_MS) as Row;
-    return Number(r.n);
+    return {
+      where: where.length ? `WHERE ${where.join(" AND ")}` : "",
+      args,
+    };
   }
 
   /** For removing a form: deletes its signups and per-poll state, so adding it again starts from scratch. */
