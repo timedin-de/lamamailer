@@ -1,24 +1,36 @@
 <!doctype html>
 <html lang="de">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{title}} · Anmelde-Mailer</title>
-<link rel="stylesheet" href="/static/style.css">
-<script src="/static/app.js" defer></script>
-</head>
-<body>
-{{#if nav}}
-<nav>
-  <strong>Anmelde-Mailer</strong>
-  <a href="/"{{#if nav.dashboard}} class="cur"{{/if}}>Übersicht</a>
-  <a href="/forms"{{#if nav.forms}} class="cur"{{/if}}>Formulare</a>
-  <a href="/templates"{{#if nav.template}} class="cur"{{/if}}>Mail-Texte</a>
-  <a href="/settings"{{#if nav.settings}} class="cur"{{/if}}>Einstellungen</a>
-  <a href="/account"{{#if nav.account}} class="cur"{{/if}}>Konto</a>
-  <form method="post" action="/logout"><button class="secondary small">Abmelden</button></form>
-</nav>
-{{/if}}
-{{{body}}}
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{{title}} · Anmelde-Mailer</title>
+    <link rel="stylesheet" href="/static/style.css" />
+    <script src="/static/app.js" defer></script>
+  </head>
+  <body>
+    {{#if nav}}
+    <header>
+      <nav>
+        <span class="brand">Anmelde-Mailer</span>
+        <a href="/" class="{{#if nav.dashboard}}cur{{/if}}">Übersicht</a>
+        <a href="/forms" class="{{#if nav.forms}}cur{{/if}}">Formulare</a>
+        <a href="/templates" class="{{#if nav.template}}cur{{/if}}"
+          >Mail-Texte</a
+        >
+        <span class="admin">
+          <a href="/settings" class="{{#if nav.settings}}cur{{/if}}"
+            >Einstellungen</a
+          >
+          <a href="/account" class="{{#if nav.account}}cur{{/if}}">Konto</a>
+          <form method="post" action="/logout">
+            <button class="secondary small">Abmelden</button>
+          </form>
+        </span>
+      </nav>
+    </header>
+    <main>{{{body}}}</main>
+    {{else}}
+    <main class="narrow">{{{body}}}</main>
+    {{/if}}
+  </body>
 </html>

@@ -1,139 +1,231 @@
 <h1>Übersicht</h1>
-{{> messages}} {{#if missing.length}}
-<p class="warn">
-  <strong>Noch nicht eingerichtet.</strong> Es fehlt: {{#each missing}}{{#unless
-  @first}}, {{/unless}}{{this}}{{/each}}. {{#if needsSettings}}<a
-    href="/settings"
-    >Zu den Einstellungen</a
-  >{{/if}} {{#if needsForm}}<a href="/forms">Zu den Formularen</a>{{/if}}
+<p class="lead">
+  Jede neue Anmeldung in Ihren Formularen bekommt automatisch eine
+  Bestätigungs-Mail.
 </p>
-{{/if}} {{#each forms}}
-<div class="card{{#if is.paused}} warn{{/if}}">
-  <h2>{{title}} <span class="muted">#{{pollId}}</span></h2>
-  {{#if is.unconfigured}}
+{{> messages}} {{#if missing.length}}
+<div class="notice warn">
   <p>
-    Noch nicht startklar.{{#if missing.length}} Es fehlt: {{#each
-    missing}}{{#unless @first}}, {{/unless}}{{this}}{{/each}}.
-    <a href="/forms">Zu den Formularen</a>{{/if}}
+    <strong>Die Grundeinrichtung ist noch nicht fertig.</strong> Es fehlt:
+    {{#each missing}}{{#unless @first}}, {{/unless}}{{this}}{{/each}}.
   </p>
-  {{/if}} {{#if is.ready}}
-  <form method="post" action="/forms/{{pollId}}/activate">
-    <p>
-      <strong>Bereit zum Start.</strong> Was soll mit Anmeldungen passieren, die
-      jetzt schon vorhanden sind?
-    </p>
-    <label
-      ><input type="radio" name="sendExisting" value="0" checked /> Vorhandene
-      Anmeldungen nicht mailen (empfohlen)</label
-    >
-    <label
-      ><input type="radio" name="sendExisting" value="1" /> Auch vorhandene
-      Anmeldungen anmailen</label
-    >
-    <p><button>Starten</button></p>
-  </form>
-  {{/if}} {{#if is.active}} {{#if ready}}
-  <p><strong>Aktiv.</strong> Neue Anmeldungen werden automatisch bestätigt.</p>
-  {{else}}
-  <p class="warn">
-    <strong>Gestartet, aber nicht startklar.</strong> Neue Anmeldungen werden
-    nicht abgefragt; bereits eingereihte Mails werden weiter gesendet.{{#if
-    missing.length}} Es fehlt: {{#each missing}}{{#unless @first}},
-    {{/unless}}{{this}}{{/each}}. <a href="/forms">Zu den Formularen</a>{{/if}}
-  </p>
-  {{/if}}
-  <form method="post" action="/forms/{{pollId}}/pause">
-    <button class="secondary">Pausieren</button>
-  </form>
-  {{/if}} {{#if is.paused}}
   <p>
-    <strong>Pausiert.</strong> Es wird nichts abgefragt oder gesendet.
-    Anmeldungen aus der Pause werden nach dem Fortsetzen nachgeholt.
-  </p>
-  <form method="post" action="/forms/{{pollId}}/resume">
-    <button>Fortsetzen</button>
-  </form>
-  {{/if}} {{#with lastPoll}}
-  <p class="muted">
-    Letzte Abfrage: {{at}} – {{#if ok}}ok ({{fetched}} Einträge, {{added}}
-    neu){{else}}<span class="err">Fehler: {{error}}</span>{{/if}}
-  </p>
-  {{else}}
-  <p class="muted">Noch keine Abfrage.</p>
-  {{/with}}
-  <p class="muted">
-    {{#each counts}}{{#unless @first}} · {{/unless}}{{status}}:
-    {{n}}{{/each}}{{#if counts.length}} &nbsp; {{/if}}{{#unless filtered}}<a
-      href="{{url}}"
-      >nur dieses Formular anzeigen</a
-    >{{/unless}}
+    Das erledigt der Administrator unter <a href="/settings">Einstellungen</a>.
   </p>
 </div>
-{{/each}} {{#if staleCount}}
-<p class="warn">
-  <strong>{{staleCount}} Eintrag/Einträge hängen im Status „sending“.</strong>
-  Der Server wurde vermutlich mitten im Versand beendet. Schauen Sie im
-  SMTP-Log/Postfach nach, ob die Mail raus ging: „Bestätigen“ = wurde gesendet,
-  „Erneut“ = nochmal senden.
-</p>
+{{/if}} {{#if noForms}}
+<div class="card empty">
+  <h2>Noch kein Formular</h2>
+  <p>
+    Fügen Sie eine Umfrage aus LamaPoll hinzu. Danach bekommt jede neue
+    Anmeldung automatisch eine Bestätigungs-Mail.
+  </p>
+  <a class="button" href="/forms">Formular hinzufügen</a>
+</div>
 {{/if}}
 
-<h2>Anmeldungen{{#if formTitle}}: {{formTitle}}{{/if}}</h2>
-<p>
-  {{#each counts}}{{#unless @first}} &nbsp; {{/unless}}<a href="{{url}}"
-    >{{status}}: {{n}}</a
-  >{{else}}Noch keine Anmeldungen.{{/each}}{{#if showAll}} &nbsp;
-  <a href="/">alle anzeigen</a>{{/if}}
+<div class="grid">
+  {{#each forms}}
+  <section class="card">
+    <div class="card-head">
+      <h2>{{title}}</h2>
+      <span class="badge {{badge.tone}}">{{badge.label}}</span>
+    </div>
+
+    {{#if is.unconfigured}} {{#if missing.length}}
+    <p>
+      Noch nicht fertig eingerichtet: Es fehlt, {{#each missing}}{{#unless
+      @first}}, {{/unless}}{{this}}{{/each}}.
+    </p>
+    <a class="button" href="/forms#form-{{pollId}}">Jetzt einrichten</a>
+    {{else}}
+    <p>Kann starten, sobald die Grundeinrichtung fertig ist.</p>
+    {{/if}} {{/if}} {{#if is.ready}}
+    <form method="post" action="/forms/{{pollId}}/activate">
+      <p>
+        Alles eingerichtet. Was soll mit den Anmeldungen passieren, die es schon
+        gibt?
+      </p>
+      <label class="choice"
+        ><input type="radio" name="sendExisting" value="0" checked />
+        <span
+          ><strong>Nur neue Anmeldungen bestätigen</strong> (empfohlen)<span
+            class="hint"
+            >Wer sich schon angemeldet hat, bekommt keine Mail.</span
+          ></span
+        ></label
+      >
+      <label class="choice"
+        ><input type="radio" name="sendExisting" value="1" />
+        <span
+          ><strong
+            >Auch allen bisherigen Anmeldungen jetzt eine Mail schicken</strong
+          ></span
+        ></label
+      >
+      <div class="actions"><button>Starten</button></div>
+    </form>
+    {{/if}} {{#if is.active}} {{#if notReady}}
+    <div class="notice warn">
+      <p>
+        <strong>Gestartet, aber nicht mehr fertig eingerichtet.</strong> Neue
+        Anmeldungen werden nicht abgeholt; Mails, die schon warten, werden
+        weiter verschickt.{{#if missing.length}} Es fehlt, {{#each
+        missing}}{{#unless @first}}, {{/unless}}{{this}}{{/each}}.{{/if}}
+      </p>
+      {{#if missing.length}}<a class="button" href="/forms#form-{{pollId}}"
+        >Jetzt einrichten</a
+      >{{/if}}
+    </div>
+    {{else}}
+    <p>Neue Anmeldungen werden automatisch bestätigt.</p>
+    {{/if}} {{/if}} {{#if is.paused}}
+    <p>
+      Im Moment wird nichts verschickt. Anmeldungen aus der Pause bekommen ihre
+      Mail nach dem Fortsetzen.
+    </p>
+    {{/if}} {{#with lastPoll}} {{#if ok}}
+    <p class="muted">
+      Zuletzt geprüft {{ago}} – alles in Ordnung{{#if added}}, {{added}}{{/if}}.
+    </p>
+    {{else}}
+    <div class="notice bad">
+      <p>
+        Die letzte Abfrage bei LamaPoll hat nicht geklappt ({{ago}}). Es wird
+        automatisch weiter versucht. Bleibt das so, informieren Sie bitte den
+        Administrator.
+      </p>
+      <details class="tech">
+        <summary>Technische Details</summary>
+        <p>{{error}}</p>
+      </details>
+    </div>
+    {{/if}} {{/with}} {{#if stats.length}}
+    <p class="stats">
+      {{#each stats}}<a href="{{url}}"
+        ><span class="badge {{tone}}">{{label}}: {{n}}</span></a
+      >{{/each}}
+    </p>
+    {{/if}} {{#if is.active}}
+    <div class="actions">
+      <form method="post" action="/forms/{{pollId}}/pause">
+        <button class="secondary">Pausieren</button>
+      </form>
+    </div>
+    {{/if}} {{#if is.paused}}
+    <div class="actions">
+      <form method="post" action="/forms/{{pollId}}/resume">
+        <button>Fortsetzen</button>
+      </form>
+    </div>
+    {{/if}}
+  </section>
+  {{/each}}
+</div>
+
+{{#if staleCount}}
+<div class="notice warn">
+  <p>
+    <strong
+      >Bei {{staleMails}} ist unklar, ob sie angekommen {{#if
+      staleOne}}ist{{else}}sind{{/if}}.</strong
+    >
+    Das Senden wurde unterbrochen (z. B. durch einen Neustart).
+  </p>
+  <p>
+    Bitte in der Liste unten entscheiden: „Ist angekommen“ oder „Nochmal
+    senden“. <a href="{{staleUrl}}">Nur diese zeigen</a>
+  </p>
+</div>
+{{/if}} {{#unless noForms}}
+<h2>Anmeldungen</h2>
+
+{{#if formOptions}}
+<form method="get" action="/" class="filter">
+  <div>
+    <label
+      >Formular<select name="form" data-autosubmit>
+        {{> options formOptions}}
+      </select></label
+    >
+    {{#if filter}}<input
+      type="hidden"
+      name="status"
+      value="{{filter}}"
+    />{{/if}}
+  </div>
+</form>
+{{/if}}
+
+<p class="chips">
+  <a class="chip{{#unless filter}} cur{{/unless}}" href="{{allUrl}}"
+    >Alle ({{total}})</a
+  >
+  {{#each chips}}<a class="chip{{#if cur}} cur{{/if}}" href="{{url}}"
+    >{{label}} ({{n}})</a
+  >{{/each}}
 </p>
 
-<table>
-  <tr>
-    <th>#</th>
-    <th>Zeit</th>
-    <th>Formular</th>
-    <th>E-Mail</th>
-    <th>Name</th>
-    <th>Status</th>
-    <th>Versuche</th>
-    <th>Fehler</th>
-    <th></th>
-  </tr>
-  {{#each rows}}
-  <tr>
-    <td>{{id}}</td>
-    <td>{{createdAt}}</td>
-    <td>{{formTitle}}</td>
-    <td>{{email}}</td>
-    <td>{{name}}</td>
-    <td>{{status}}{{#if stale}} <strong class="err">Prüfen</strong>{{/if}}</td>
-    <td>{{attempts}}</td>
-    <td class="err">{{error}}</td>
-    <td>
-      {{#if stale}}
-      <form class="inline" method="post" action="/confirm/{{id}}">
-        <button class="small secondary">Bestätigen</button>
-      </form>
-      {{/if}} {{#if canRetry}}
-      <form class="inline" method="post" action="/retry/{{id}}">
-        <button class="small secondary">Erneut</button>
-      </form>
+<div class="table-wrap">
+  <table>
+    <tr>
+      <th>Eingegangen</th>
+      <th>Name</th>
+      <th>E-Mail</th>
+      {{#if showFormColumn}}
+      <th>Formular</th>
       {{/if}}
-    </td>
-  </tr>
-  {{else}}
-  <tr>
-    <td colspan="9">Keine Einträge.</td>
-  </tr>
-  {{/each}}
-</table>
+      <th>Status</th>
+    </tr>
+    {{#each rows}}
+    <tr>
+      <td>{{createdAt}}</td>
+      <td>{{name}}</td>
+      <td>{{email}}</td>
+      {{#if ../showFormColumn}}
+      <td>{{formTitle}}</td>
+      {{/if}}
+      <td>
+        <span class="badge {{status.tone}}">{{status.label}}</span>
+        {{#with reason}}
+        <div class="reason">{{text}}</div>
+        {{#if tech}}
+        <details class="tech">
+          <summary>Technische Details</summary>
+          <p>{{tech}}</p>
+        </details>
+        {{/if}} {{/with}} {{#if canRetry}}
+        <div class="row-actions">
+          {{#if stale}}
+          <form class="inline" method="post" action="/confirm/{{id}}">
+            <button class="small secondary">Ist angekommen</button>
+          </form>
+          {{/if}}
+          <form class="inline" method="post" action="/retry/{{id}}">
+            <button class="small secondary">Nochmal senden</button>
+          </form>
+        </div>
+        {{/if}}
+      </td>
+    </tr>
+    {{else}}
+    <tr>
+      <td colspan="5" class="muted">
+        Noch keine Anmeldungen{{#if filter}} mit diesem Status{{/if}}.
+      </td>
+    </tr>
+    {{/each}}
+  </table>
+</div>
 
 {{#with pager}}
 <p class="pager">
   {{#if prev}}<a href="{{prev}}">« Neuere</a>{{else}}<span class="muted"
     >« Neuere</span
-  >{{/if}} &nbsp; Seite {{page}} von {{pages}} &nbsp; {{#if next}}<a
-    href="{{next}}"
-    >Ältere »</a
-  >{{else}}<span class="muted">Ältere »</span>{{/if}}
+  >{{/if}}
+  <span>Seite {{page}} von {{pages}}</span>
+  {{#if next}}<a href="{{next}}">Ältere »</a>{{else}}<span class="muted"
+    >Ältere »</span
+  >{{/if}}
 </p>
-{{/with}}
+{{/with}} {{/unless}}

@@ -1,112 +1,136 @@
 <h1>Mail-Texte</h1>
-{{> messages}}
-<p class="muted">
-  Welches Formular welchen Text sendet, wird unter
-  <a href="/forms">Formulare</a> festgelegt. Formulare ohne eigene Wahl senden
-  den Standard-Text.
+<p class="lead">
+  Die Bestätigungs-Mails, die Ihre Formulare verschicken. Welches Formular
+  welchen Text nutzt, legen Sie unter <a href="/forms">Formulare</a> fest.
 </p>
+{{> messages}}
 
-<form method="get" action="/templates" class="row">
-  <div>
+<div class="row">
+  <form method="get" action="/templates">
     <label
-      >Mail-Text<select name="id" data-autosubmit>
+      >Mail-Text auswählen<select name="id" data-autosubmit>
         {{> options templateOptions}}
       </select></label
     >
-  </div>
-  <noscript
-    ><div>
-      <p><button class="secondary">Öffnen</button></p>
-    </div></noscript
-  >
-</form>
+  </form>
+  <form method="post" action="/templates">
+    <label
+      >Neuen Mail-Text anlegen<input
+        type="text"
+        name="name"
+        placeholder="Name, z. B. Workshop"
+    /></label>
+    <span class="hint">Startet als Kopie des Standard-Texts.</span>
+    <div class="actions"><button class="secondary">Anlegen</button></div>
+  </form>
+</div>
 
 {{#with edit}}
-<form method="post" action="/templates/{{id}}" class="card">
+<form method="post" action="/templates/{{id}}" class="card editor-card">
   <input type="hidden" name="id" value="{{id}}" />
+  <div class="card-head">
+    <h2>{{name}}</h2>
+    {{#if ../isDefault}}<span class="badge info">Standard-Text</span>{{/if}}
+  </div>
   <p class="muted">
-    {{#if ../isDefault}}<strong>Standard-Text.</strong> {{/if}}{{#if
-    ../usedBy.length}}Verwendet von: {{#each ../usedBy}}{{#unless @first}},
-    {{/unless}}{{this}}{{/each}}{{else}}Wird von keinem Formular
-    verwendet.{{/if}}
+    {{#if ../usedBy.length}}Verwendet von: {{#each ../usedBy}}{{#unless
+    @first}}, {{/unless}}{{this}}{{/each}}{{else}}Wird zurzeit von keinem
+    Formular verwendet.{{/if}}
   </p>
-  <p class="muted">
-    Platzhalter: <code>{name}</code> <code>{first_name}</code>
-    <code>{last_name}</code> <code>{email}</code> <code>{site_url}</code>
-    <code>{answers}</code> (Tabelle aller Antworten)
-    <code>{field:V60}</code> (einzelne Antwort nach Variablenname). Der Text
-    darf HTML enthalten.
-  </p>
+
   <label
-    >Name (nur hier sichtbar)<input
-      type="text"
-      name="name"
-      value="{{name}}"
-      required
-  /></label>
-  <label
-    >Betreff<input type="text" name="subject" value="{{subject}}" required
-  /></label>
-  <label>Text (HTML)<textarea name="body">{{body}}</textarea></label>
-  <p>
-    {{#if ../saved}}<button>Speichern</button> {{/if}}<button
-      class="secondary"
-      formaction="/templates/preview"
+    >Name<span class="hint"
+      >Nur für Sie, damit Sie den Text wiederfinden. Die Empfänger sehen ihn
+      nicht.</span
     >
-      Vorschau
-    </button>
-  </p>
-  <label
-    >Test-Mail an <input type="email" name="to" placeholder="ich@example.org"
+    <input type="text" name="name" value="{{name}}" required
   /></label>
-  <p>
+
+  <label
+    >Betreff<input
+      type="text"
+      name="subject"
+      value="{{subject}}"
+      required
+      data-placeholder-target
+  /></label>
+
+  <label for="body">Text der Mail</label>
+  <div class="ph-buttons">
+    <span class="hint"
+      >Persönliche Angaben einfügen (werden in jeder Mail automatisch
+      ersetzt):</span
+    >
+    {{#each ../placeholders}}<button type="button" data-placeholder="{{code}}">
+      {{label}}</button
+    >{{/each}}
+  </div>
+  <textarea id="body" name="body" data-editor hidden>{{body}}</textarea>
+
+  <div class="actions">
+    {{#if ../saved}}<button>Speichern</button>{{/if}}
+    <button class="secondary" formaction="/templates/preview">
+      Vorschau ansehen
+    </button>
+  </div>
+
+  <h3>Test-Mail an sich selbst</h3>
+  <div class="row">
+    <label
+      >Ihre E-Mail-Adresse<input
+        type="email"
+        name="to"
+        placeholder="ich@example.org"
+    /></label>
+  </div>
+  <p class="hint">
+    Verschickt den Text oben mit Beispiel-Daten (Max Mustermann), auch wenn er
+    noch nicht gespeichert ist.
+  </p>
+  <div class="actions">
     <button class="secondary" formaction="/templates/test">
       Test-Mail senden
     </button>
-  </p>
+  </div>
 </form>
 
-{{#if ../saved}}
-<div class="card">
-  {{#unless ../isDefault}}
-  <form method="post" action="/templates/{{id}}/default" class="inline">
-    <button class="secondary small">Als Standard-Text festlegen</button>
+{{#if ../saved}}{{#unless ../isDefault}}
+<details class="card more">
+  <summary>Weitere Aktionen</summary>
+  <form method="post" action="/templates/{{id}}/default">
+    <p class="muted">
+      Der Standard-Text wird von allen Formularen verschickt, für die kein
+      anderer Text gewählt ist.
+    </p>
+    <button class="secondary small">Zum Standard-Text machen</button>
   </form>
-  <details>
-    <summary>Mail-Text löschen</summary>
-    <form method="post" action="/templates/{{id}}/remove">
-      <label
-        ><input type="checkbox" name="confirm" value="1" required /> Löschen;
-        Formulare mit diesem Text senden danach den Standard-Text</label
-      >
-      <p><button class="secondary small">Löschen</button></p>
-    </form>
-  </details>
-  {{/unless}}
-  <form method="post" action="/templates">
-    <label
-      >Neuer Mail-Text (startet als Kopie des Standard-Texts)<input
-        type="text"
-        name="name"
-        placeholder="z. B. Workshop"
-    /></label>
-    <p><button class="secondary small">Anlegen</button></p>
+  <form method="post" action="/templates/{{id}}/remove">
+    <h3>Mail-Text löschen</h3>
+    <p class="muted">
+      Formulare, die diesen Text nutzen, verschicken danach den Standard-Text.
+    </p>
+    <label class="choice"
+      ><input type="checkbox" name="confirm" value="1" required />
+      <span>Ja, „{{name}}“ löschen</span></label
+    >
+    <div class="actions"><button class="danger small">Löschen</button></div>
   </form>
-</div>
-{{/if}} {{/with}} {{#with preview}}
-<div class="card">
-  <h2>Vorschau</h2>
+</details>
+{{/unless}}{{/if}} {{/with}} {{#with preview}}
+<section class="card" id="preview">
+  <h2>Vorschau mit Beispiel-Daten</h2>
   {{#if unknown.length}}
-  <p class="warn">
-    Unbekannte Platzhalter: {{#each unknown}}{{#unless @first}},
-    {{/unless}}{{this}}{{/each}}
+  <p class="notice warn">
+    Diese Platzhalter sind unbekannt und bleiben so stehen: {{#each
+    unknown}}{{#unless @first}}, {{/unless}}{{this}}{{/each}}. Vielleicht ein
+    Tippfehler?
   </p>
   {{/if}}
   <p><strong>Betreff:</strong> {{subject}}</p>
   <iframe sandbox="" srcdoc="{{html}}" title="Vorschau"></iframe>
-  <details>
-    <summary>Text-Version</summary>
+  <details class="tech">
+    <summary>Text-Version (für Mail-Programme ohne HTML)</summary>
     <pre>{{text}}</pre>
   </details>
-</div>
+</section>
 {{/with}}

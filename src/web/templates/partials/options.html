@@ -1,1 +1,5 @@
-{{#each this}}<option value="{{value}}"{{#if selected}} selected{{/if}}>{{label}}</option>{{/each}}
+{{#each this}} {{#if selected}}
+<option value="{{value}}" selected>{{label}}</option>
+{{else}}
+<option value="{{value}}">{{label}}</option>
+{{/if}} {{/each}}

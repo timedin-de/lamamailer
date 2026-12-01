@@ -87,7 +87,7 @@ test("the stylesheet is a separate file, reachable before setup and without a se
   const page = await t.browser.get("/setup");
   assert.match(
     page.html,
-    /<link rel="stylesheet" href="\/static\/style\.css">/,
+    /<link rel="stylesheet" href="\/static\/style\.css"\s*\/?>/,
   );
   assert.doesNotMatch(page.html, /<style>/);
   assert.equal((await t.browser.get("/static/nope.css")).status, 404);
@@ -184,41 +184,55 @@ test("key on the settings page -> poll list on the forms page -> adding forms lo
   assert.match(twice.html, /schon hinzugefügt/);
 
   const fields = await t.browser.get("/forms");
-  assert.match(fields.html, /E-Mail · V76/);
-  assert.match(fields.html, /Handynummer · V71/);
-  assert.doesNotMatch(fields.html, /Zimmer · V60/); // choice questions are not text fields
+  // questions by their text, without the technical variable names
+  assert.match(fields.html, /<option value="V76" selected>E-Mail<\/option>/);
+  assert.match(fields.html, /<option value="V71">Handynummer<\/option>/);
+  assert.doesNotMatch(fields.html, />[^<]*V76[^<]*</);
+  assert.doesNotMatch(fields.html, /Zimmer/); // choice questions are not text fields
+
+  // a form without a chosen e-mail question does not pretend one is chosen
+  t.settings.updateForm(43, { emailVar: "" });
+  assert.match(
+    (await t.browser.get("/forms")).html,
+    /<option value="" selected>— bitte wählen —<\/option>/,
+  );
 });
 
-test("forms: the e-mail and name fields are changed per form; unknown fields are refused", async () => {
+test("forms: fields and mail template are saved together per form; unknown values are refused", async () => {
   const t = await startApp();
   await t.browser.post("/settings/lamapoll/key", { apiKey: "k" });
   await t.browser.post("/forms", { pollId: "42" });
   await t.browser.post("/forms", { pollId: "43" });
+  const tpl = t.settings.addTemplate("Workshop-Text", "s", "b");
+  const save = (id: number, form: Record<string, string>) =>
+    t.browser.post(`/forms/${id}`, {
+      emailVar: "V76",
+      firstNameVar: "",
+      lastNameVar: "",
+      templateId: "",
+      ...form,
+    });
 
-  const ok = await t.browser.post("/forms/42/fields", {
+  const ok = await save(42, {
     emailVar: "V71",
-    firstNameVar: "",
     lastNameVar: "V3",
+    templateId: String(tpl),
   });
   assert.equal(ok.status, 303);
   const f = t.settings.form(42)!;
   assert.deepEqual(
-    [f.emailVar, f.firstNameVar, f.lastNameVar],
-    ["V71", "", "V3"],
+    [f.emailVar, f.firstNameVar, f.lastNameVar, f.templateId],
+    ["V71", "", "V3", tpl],
   );
   assert.equal(t.settings.form(43)!.emailVar, "V76"); // the other form is untouched
+  await save(42, { emailVar: "V71" });
+  assert.equal(t.settings.form(42)!.templateId, null); // "" = the default text
 
-  const bad = await t.browser.post("/forms/42/fields", {
-    emailVar: "V60",
-    firstNameVar: "",
-    lastNameVar: "",
-  });
-  assert.equal(bad.status, 422);
+  assert.equal((await save(42, { emailVar: "V60" })).status, 422);
+  assert.equal((await save(42, { emailVar: "" })).status, 422);
+  assert.equal((await save(42, { templateId: "99" })).status, 422);
   assert.equal(t.settings.form(42)!.emailVar, "V71");
-  assert.equal(
-    (await t.browser.post("/forms/99/fields", { emailVar: "V76" })).status,
-    404,
-  );
+  assert.equal((await save(99, {})).status, 404);
 });
 
 test("forms: reloading questions refreshes one form's cache", async () => {
@@ -248,21 +262,15 @@ test("forms: reloading questions refreshes one form's cache", async () => {
   assert.deepEqual([f.questions, f.emailVar], [newQuestions, "V99"]);
 });
 
-test("forms: every select is tied to its label, with ids unique per form", async () => {
+test("forms: every select is tied to its label (nested in it)", async () => {
   const t = await startApp();
   await t.browser.post("/settings/lamapoll/key", { apiKey: "k" });
   await t.browser.post("/forms", { pollId: "42" });
   const html = (await t.browser.get("/forms")).html;
-  for (const id of [
-    "emailVar-42",
-    "firstNameVar-42",
-    "lastNameVar-42",
-    "templateId-42",
-    "add-pollId",
-  ]) {
-    assert.match(html, new RegExp(`<label for="${id}"`));
-    assert.match(html, new RegExp(`<select [^>]*id="${id}"`));
-  }
+  const parts = html.split("<select");
+  assert.equal(parts.length - 1, 5); // e-mail, first name, last name, template, add
+  for (const before of parts.slice(0, -1))
+    assert.ok(before.lastIndexOf("<label") > before.lastIndexOf("</label>"));
 });
 
 test("settings: advanced options are validated", async () => {
@@ -319,6 +327,24 @@ const smtp = {
   fromName: "Event Team",
   replyTo: "",
 };
+
+test("settings start with an overview of what is set up", async () => {
+  const t = await startApp();
+  const before = (await t.browser.get("/settings")).html;
+  assert.match(
+    before,
+    /LamaPoll[^<]*<\/[^>]+>\s*<span\s+class="badge bad"\s*>\s*Nicht verbunden/,
+  );
+  assert.match(
+    before,
+    /E-Mail-Versand[^<]*<\/[^>]+>\s*<span\s+class="badge bad"\s*>\s*Nicht eingerichtet/,
+  );
+  await t.browser.post("/settings/lamapoll/key", { apiKey: "k" });
+  await t.browser.post("/settings/smtp", smtp);
+  const after = (await t.browser.get("/settings")).html;
+  assert.match(after, /<span\s+class="badge ok"\s*>\s*Verbunden/);
+  assert.match(after, /<span\s+class="badge ok"\s*>\s*Eingerichtet/);
+});
 
 test("smtp: saves settings; an empty password keeps the old one; the page never shows it", async () => {
   const t = await startApp();
@@ -431,20 +457,22 @@ const signup = (key: string, email: string, extra: Partial<NewSignup> = {}) =>
 test("dashboard tells what is missing before a form can start", async () => {
   const t = await startApp();
   const page = await t.browser.get("/");
-  assert.match(page.html, /Noch nicht eingerichtet/);
+  assert.match(page.html, /Grundeinrichtung/); // admin part: points to the settings
   assert.match(page.html, /LamaPoll API-Schlüssel/);
-  assert.match(page.html, /Formular/);
-  assert.match(page.html, /href="\/forms"/); // forms are added there, not on the settings page
+  assert.match(page.html, /Noch kein Formular/); // and invites to add the first form
 
   t.settings.update({ apiKey: "k", smtpHost: "h", fromEmail: "a@b.de" });
   const onlyForm = (await t.browser.get("/")).html;
-  assert.match(onlyForm, /Es fehlt: Formular\./);
-  assert.match(onlyForm, /href="\/forms"/);
-  assert.doesNotMatch(onlyForm, /Zu den Einstellungen/); // nothing to do there
+  assert.match(onlyForm, /Noch kein Formular/);
+  assert.match(onlyForm, /href="\/forms"/); // forms are added there, not on the settings page
+  assert.doesNotMatch(onlyForm, /Grundeinrichtung/); // nothing left to do on the settings page
 
   configure(t);
   t.settings.updateForm(42, { emailVar: "" });
-  assert.match((await t.browser.get("/")).html, /E-Mail-Feld/);
+  assert.match(
+    (await t.browser.get("/")).html,
+    /in welcher Frage die E-Mail-Adresse steht/,
+  );
   assert.equal(
     (await t.browser.post("/forms/42/activate", { sendExisting: "0" })).status,
     422,
@@ -457,7 +485,7 @@ test("each form is started on its own and asked what to do with signups that alr
   configure(t);
   const ready = await t.browser.get("/");
   assert.equal(ready.html.match(/Bereit zum Start/g)?.length, 2);
-  assert.match(ready.html, /nicht mailen/);
+  assert.match(ready.html, /Nur neue Anmeldungen bestätigen/);
 
   assert.equal(
     (await t.browser.post("/forms/42/activate", { sendExisting: "1" })).status,
@@ -496,7 +524,8 @@ test("a started form that lost its e-mail field can still be paused", async () =
   t.settings.updateForm(42, { emailVar: "" }); // e.g. after "Fragen neu laden"
   const dash = (await t.browser.get("/")).html;
   assert.match(dash, /action="\/forms\/42\/pause"/);
-  assert.match(dash, /E-Mail-Feld/);
+  assert.match(dash, /nicht mehr fertig eingerichtet/);
+  assert.match(dash, /in welcher Frage die E-Mail-Adresse steht/);
   assert.equal((await t.browser.post("/forms/42/pause")).status, 303);
   assert.equal(t.settings.form(42)!.enabled, false);
 });
@@ -506,13 +535,12 @@ test("forms page: an account without polls is not an error", async () => {
   t.settings.update({ apiKey: "k" });
   t.api.polls = [];
   const page = (await t.browser.get("/forms")).html;
-  assert.doesNotMatch(page, /konnten nicht geladen werden/);
-  assert.match(page, /Keine Umfragen/);
+  assert.doesNotMatch(page, /konnten nicht von LamaPoll geladen werden/);
+  assert.match(page, /noch keine Umfrage/);
   t.api.failKey = true;
-  assert.match(
-    (await t.browser.get("/forms")).html,
-    /konnten nicht geladen werden: API-Schlüssel ungültig/,
-  );
+  const failed = (await t.browser.get("/forms")).html;
+  assert.match(failed, /konnten nicht von LamaPoll geladen werden/);
+  assert.match(failed, /API-Schlüssel ungültig/);
 });
 
 test("removing a form needs a confirmation and deletes only that form's data", async () => {
@@ -554,6 +582,7 @@ test("removing a form needs a confirmation and deletes only that form's data", a
 test("dashboard shows each form's last poll, counts and queue rows (escaped), filterable by form", async () => {
   const t = await startApp();
   configure(t);
+  t.settings.updateForm(42, { enabled: true }); // the last poll is shown for started forms
   t.store.setKv(
     formKey("last_poll", 42),
     JSON.stringify({
@@ -574,18 +603,24 @@ test("dashboard shows each form's last poll, counts and queue rows (escaped), fi
       signup("id:1", "anna@example.org", { name: "Anna" }),
       signup("id:2", "<script>x</script>@example.org", {
         status: "failed",
-        error: "kaputt",
+        error: "550 5.1.1 Recipient address rejected",
       }),
     ],
     t.clock.now,
     t.clock.now,
   );
   const page = await t.browser.get("/");
-  assert.match(page.html, /LamaPoll nicht erreichbar/);
+  assert.match(page.html, /hat nicht geklappt/); // plain words first ...
+  assert.match(page.html, /LamaPoll nicht erreichbar/); // ... the technical detail behind it
   assert.match(page.html, /anna@example\.org/);
   assert.match(page.html, /workshop@example\.org/);
   assert.doesNotMatch(page.html, /<script>x/);
-  assert.match(page.html, /failed: 1/);
+  // statuses and reasons in plain German, the raw SMTP answer only as detail
+  assert.match(page.html, /Fehlgeschlagen \(1\)/);
+  assert.match(page.html, /Wartet auf Versand/);
+  assert.match(page.html, /Empfänger-Server hat die Mail abgelehnt/);
+  assert.match(page.html, /550 5\.1\.1 Recipient address rejected/);
+  assert.doesNotMatch(page.html, />\s*(failed|pending)\s*</);
 
   const one = (await t.browser.get("/?form=43")).html;
   assert.match(one, /workshop@example\.org/);
@@ -658,9 +693,21 @@ test('stuck "sending" rows are flagged and can be confirmed or retried; sent row
   const sent = t.store.claim(t.clock.now, [42])!;
   t.store.markSent(sent.id, t.clock.now);
 
-  assert.doesNotMatch((await t.browser.get("/")).html, /Prüfen/);
+  assert.doesNotMatch((await t.browser.get("/")).html, /Ist angekommen/);
   t.clock.now += 10 * 60_000;
-  assert.match((await t.browser.get("/")).html, /Prüfen/);
+  const stale = (await t.browser.get("/")).html;
+  assert.match(stale, /Unklar/);
+  assert.match(stale, /Ist angekommen/); // = confirm
+  assert.match(stale, /Nochmal senden/); // = retry
+
+  // "Nur diese zeigen" lists the stuck row, not a send that is running right now
+  t.store.addSignups(42, [signup("id:3", "c@x.de")], t.clock.now, t.clock.now);
+  t.store.claim(t.clock.now, [42]);
+  assert.match(stale, /href="\/\?status(=|&#x3D;)stale"/);
+  const only = (await t.browser.get("/?status=stale")).html;
+  assert.match(only, /a@x\.de/);
+  assert.doesNotMatch(only, /c@x\.de/);
+  assert.doesNotMatch(only, /b@x\.de/);
 
   await t.browser.post(`/retry/${sent.id}`);
   assert.equal(t.store.list("sent", 5).length, 1);
@@ -679,8 +726,12 @@ test("templates page: default template with placeholder help and its users; savi
   configure(t);
   const page = await t.browser.get("/templates");
   assert.match(page.html, /Deine Anmeldung ist eingegangen/);
-  assert.match(page.html, /\{answers\}/);
-  assert.match(page.html, /Verwendet von: Sommertreffen 2026,\s+Workshop/);
+  assert.match(
+    page.html,
+    /data-placeholder="\{answers\}"[^>]*>\s*Alle Antworten</,
+  ); // insert buttons with plain names
+  assert.match(page.html, /<textarea[^>]*name="body"[^>]*data-editor/); // the visual editor enhances the HTML box
+  assert.match(page.html, /Verwendet von: Sommertreffen 2026, Workshop/);
   assert.match(page.html, /<select name="id" data-autosubmit>/); // picking a template opens it
   const old = await t.browser.get("/template"); // 1.1 bookmark
   assert.deepEqual([old.status, old.location], [301, "/templates"]);
@@ -733,17 +784,9 @@ test("templates are created from the default, picked per form, made default and 
     /value="Workshop-Text"/,
   );
 
-  // the forms page picks the template per form
+  // the forms page picks the template per form (saving is tested with the forms)
   assert.match((await t.browser.get("/forms")).html, /Workshop-Text/);
-  await t.browser.post("/forms/43/template", { templateId: "2" });
-  assert.deepEqual(
-    [t.settings.form(42)!.templateId, t.settings.form(43)!.templateId],
-    [null, 2],
-  );
-  assert.equal(
-    (await t.browser.post("/forms/43/template", { templateId: "99" })).status,
-    422,
-  );
+  t.settings.updateForm(43, { templateId: 2 });
 
   await t.browser.post("/templates/2/default");
   assert.equal(t.settings.get().defaultTemplateId, 2);
@@ -771,7 +814,7 @@ test("preview renders sample data, warns about unknown placeholders and does not
   });
   assert.equal(res.status, 200);
   assert.match(res.html, /Hi Max Mustermann/);
-  assert.match(res.html, /Unbekannte Platzhalter: \{signup_type\}/);
+  assert.match(res.html, /Platzhalter sind unbekannt[^:]*: \{signup_type\}/);
   assert.match(res.html, /Hotelzimmer/);
   assert.equal(template(t, 1)!.subject, "Deine Anmeldung ist eingegangen");
 });

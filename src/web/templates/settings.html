@@ -1,144 +1,146 @@
 <h1>Einstellungen</h1>
-{{> messages}}
-<p class="muted">
-  Technische Einstellungen für alle Formulare. Formulare selbst werden unter
-  <a href="/forms">Formulare</a> verwaltet.
+<p class="lead">
+  Technische Einrichtung für alle Formulare. Wird einmalig vom Administrator
+  erledigt.
 </p>
+{{> messages}}
 
-<div class="card">
+<section class="card">
+  <h2>Stand der Einrichtung</h2>
+  <ul class="checklist">
+    <li>
+      <strong>LamaPoll</strong> {{#if status.lamapoll}}<span class="badge ok"
+        >Verbunden</span
+      >{{else}}<span class="badge bad">Nicht verbunden</span>
+      <span class="muted">API-Schlüssel unten eintragen.</span>{{/if}}
+    </li>
+    <li>
+      <strong>E-Mail-Versand</strong> {{#if status.mail}}<span class="badge ok"
+        >Eingerichtet</span
+      >
+      <span class="muted">Absender: {{s.fromEmail}}</span>{{else}}<span
+        class="badge bad"
+        >Nicht eingerichtet</span
+      >
+      <span class="muted">SMTP-Server und Absender unten eintragen.</span
+      >{{/if}}
+    </li>
+    <li>
+      <strong>Formulare</strong> <a href="/forms">verwalten</a>
+      <span class="muted">(ohne technische Kenntnisse möglich)</span>
+    </li>
+  </ul>
+</section>
+
+<section class="card">
   <h2>1 · LamaPoll verbinden</h2>
   <form method="post" action="/settings/lamapoll/key">
     <label
       >API-Schlüssel{{#if s.apiKey}}
-      <span class="muted">(gespeichert: {{s.apiKey}})</span>{{/if}}
+      <span class="badge ok">gespeichert: {{s.apiKey}}</span>{{/if}}
+      <span class="hint"
+        >Zu finden in LamaPoll unter Ihrem Profil → API. Der Schlüssel wird beim
+        Speichern geprüft und danach nie wieder angezeigt.</span
+      >
       <input
         type="password"
         name="apiKey"
         autocomplete="off"
-        placeholder="{{#if s.apiKey}}Neuen Schlüssel eingeben zum Ersetzen{{else}}Schlüssel aus Ihrem LamaPoll-Profil (API){{/if}}"
+        placeholder="{{#if s.apiKey}}Neuen Schlüssel eingeben, um ihn zu ersetzen{{else}}API-Schlüssel einfügen{{/if}}"
         required
     /></label>
-    <p><button>{{#if s.apiKey}}Ersetzen{{else}}Verbinden{{/if}}</button></p>
+    <div class="actions">
+      <button>
+        {{#if s.apiKey}}Ersetzen und prüfen{{else}}Speichern und prüfen{{/if}}
+      </button>
+    </div>
   </form>
+</section>
 
-  <details>
-    <summary>Erweitert</summary>
-    <form method="post" action="/settings/advanced">
-      <div class="row">
-        <div>
-          <label>API-Adresse</label
-          ><input type="url" name="baseUrl" value="{{s.baseUrl}}" required />
-        </div>
-        <div>
-          <label>Sprache der Fragetexte</label
-          ><input
-            type="text"
-            name="lang"
-            value="{{s.lang}}"
-            maxlength="2"
-            pattern="[a-z]{2}"
-          />
-        </div>
-        <div>
-          <label>Datumsformat für „dateFrom“</label
-          ><select name="dateFromFormat">
-            {{> options dateFromOptions}}
-          </select>
-        </div>
-        <div>
-          <label>Abfrage-Intervall (Sekunden)</label
-          ><input
-            type="number"
-            name="pollIntervalSec"
-            min="5"
-            max="3600"
-            value="{{s.pollIntervalSec}}"
-          />
-        </div>
-      </div>
-      <p><button class="secondary">Speichern</button></p>
-    </form>
-  </details>
-</div>
-
-<div class="card">
+<section class="card">
   <h2>2 · E-Mail-Versand (SMTP)</h2>
+  <p class="muted">
+    Die Zugangsdaten bekommen Sie von Ihrem E-Mail-Anbieter (Stichwort „SMTP“).
+  </p>
   <form method="post" action="/settings/smtp">
+    <h3>Server</h3>
     <div class="row">
-      <div>
-        <label>SMTP-Server</label
-        ><input type="text" name="smtpHost" value="{{s.smtpHost}}" required />
-      </div>
-      <div>
-        <label>Port</label
+      <label
+        >SMTP-Server<span class="hint">z. B. smtp.ihr-anbieter.de</span
+        ><input type="text" name="smtpHost" value="{{s.smtpHost}}" required
+      /></label>
+      <label
+        >Verschlüsselung<span class="hint">Im Zweifel STARTTLS.</span
+        ><select name="smtpSecurity" data-port-for="smtpPort">
+          {{> options securityOptions}}
+        </select></label
+      >
+      <label
+        >Port<span class="hint">Passt sich der Verschlüsselung an.</span
         ><input
           type="number"
+          id="smtpPort"
           name="smtpPort"
           value="{{s.smtpPort}}"
           min="1"
           max="65535"
           required
-        />
-      </div>
-      <div>
-        <label>Verschlüsselung</label
-        ><select name="smtpSecurity">
-          {{> options securityOptions}}
-        </select>
-      </div>
-      <div>
-        <label>Benutzer</label
+      /></label>
+    </div>
+    <h3>Anmeldung</h3>
+    <div class="row">
+      <label
+        >Benutzer<span class="hint"
+          >Meist die E-Mail-Adresse. Leer = ohne Anmeldung.</span
         ><input
           type="text"
           name="smtpUser"
           value="{{s.smtpUser}}"
           autocomplete="off"
-        />
-      </div>
-      <div>
-        <label
-          >Passwort {{#if s.smtpPassword}}<span class="muted"
-            >(gespeichert; leer lassen = behalten)</span
-          >{{/if}}</label
-        ><input
-          type="password"
-          name="smtpPassword"
-          autocomplete="new-password"
-        />
-      </div>
+      /></label>
+      <label
+        >Passwort{{#if s.smtpPassword}}
+        <span class="badge ok">gespeichert</span>{{/if}}<span class="hint"
+          >{{#if s.smtpPassword}}Leer lassen, um das gespeicherte zu
+          behalten.{{else}}Wird nie wieder angezeigt.{{/if}}</span
+        ><input type="password" name="smtpPassword" autocomplete="new-password"
+      /></label>
     </div>
+    <h3>Absender</h3>
     <div class="row">
-      <div>
-        <label>Absender-Adresse</label
-        ><input
-          type="email"
-          name="fromEmail"
-          value="{{s.fromEmail}}"
-          required
-        />
-      </div>
-      <div>
-        <label>Absender-Name</label
-        ><input type="text" name="fromName" value="{{s.fromName}}" />
-      </div>
-      <div>
-        <label>Antwort an (optional)</label
-        ><input type="email" name="replyTo" value="{{s.replyTo}}" />
-      </div>
+      <label
+        >Absender-Adresse<span class="hint"
+          >Muss zu Ihrem Mail-Konto passen.</span
+        ><input type="email" name="fromEmail" value="{{s.fromEmail}}" required
+      /></label>
+      <label
+        >Absender-Name<span class="hint">z. B. „Event-Team“</span
+        ><input type="text" name="fromName" value="{{s.fromName}}"
+      /></label>
+      <label
+        >Antworten gehen an<span class="hint"
+          >Optional, falls nicht die Absender-Adresse.</span
+        ><input type="email" name="replyTo" value="{{s.replyTo}}"
+      /></label>
     </div>
-    <p><button>Speichern</button></p>
+    <div class="actions"><button>Speichern</button></div>
   </form>
   <form method="post" action="/settings/smtp/verify">
-    <button class="secondary">Verbindung testen</button>
+    <div class="actions">
+      <button class="secondary">Verbindung testen</button>
+      <span class="muted">prüft die gespeicherten Angaben</span>
+    </div>
   </form>
-</div>
+</section>
 
-<div class="card">
+<section class="card">
   <h2>3 · Versand-Regeln</h2>
   <form method="post" action="/settings/sending">
     <div class="row">
-      <div>
-        <label>Mails pro Sekunde (max.)</label
+      <label
+        >Höchstens Mails pro Sekunde<span class="hint"
+          >Bremst bei vielen Anmeldungen, damit der Mail-Server nicht
+          blockt.</span
         ><input
           type="number"
           name="ratePerSec"
@@ -146,35 +148,76 @@
           min="0.1"
           max="50"
           value="{{s.ratePerSec}}"
-        />
-      </div>
-      <div>
-        <label>Versuche pro Mail</label
+      /></label>
+      <label
+        >Versuche pro Mail<span class="hint"
+          >Danach gilt die Mail als fehlgeschlagen.</span
         ><input
           type="number"
           name="maxAttempts"
           min="1"
           max="20"
           value="{{s.maxAttempts}}"
-        />
-      </div>
-      <div>
-        <label
-          >Max. Mails pro Adresse und Stunde, über alle Formulare (0 =
-          unbegrenzt)</label
+      /></label>
+      <label
+        >Höchstens Mails pro Adresse und Stunde<span class="hint"
+          >Über alle Formulare; 0 = unbegrenzt. Schützt vor Missbrauch.</span
         ><input
           type="number"
           name="perAddressCap"
           min="0"
           max="1000"
           value="{{s.perAddressCap}}"
-        />
-      </div>
-      <div>
-        <label>Website-URL (Platzhalter <code>{site_url}</code>)</label
-        ><input type="url" name="siteUrl" value="{{s.siteUrl}}" />
-      </div>
+      /></label>
+      <label
+        >Website-Adresse<span class="hint"
+          >Für den Baustein „Website“ in den Mail-Texten.</span
+        ><input
+          type="url"
+          name="siteUrl"
+          value="{{s.siteUrl}}"
+          placeholder="https://"
+      /></label>
     </div>
-    <p><button>Speichern</button></p>
+    <div class="actions"><button>Speichern</button></div>
   </form>
-</div>
+</section>
+
+<details class="card more">
+  <summary>Erweitert (nur bei Bedarf ändern)</summary>
+  <form method="post" action="/settings/advanced">
+    <div class="row">
+      <label
+        >API-Adresse<input
+          type="url"
+          name="baseUrl"
+          value="{{s.baseUrl}}"
+          required
+      /></label>
+      <label
+        >Sprache der Fragetexte<span class="hint"
+          >Zwei Buchstaben, z. B. „de“.</span
+        ><input
+          type="text"
+          name="lang"
+          value="{{s.lang}}"
+          maxlength="2"
+          pattern="[a-z]{2}"
+      /></label>
+      <label
+        >Format von „dateFrom“<select name="dateFromFormat">
+          {{> options dateFromOptions}}
+        </select></label
+      >
+      <label
+        >Abfrage alle … Sekunden<input
+          type="number"
+          name="pollIntervalSec"
+          min="5"
+          max="3600"
+          value="{{s.pollIntervalSec}}"
+      /></label>
+    </div>
+    <div class="actions"><button class="secondary">Speichern</button></div>
+  </form>
+</details>

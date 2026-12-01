@@ -1,90 +1,140 @@
 <h1>Formulare</h1>
-{{> messages}} {{#if hasKey}}
-<p class="muted">
-  Jedes Formular hat eigene Felder und einen eigenen Mail-Text und wird auf der
-  <a href="/">Übersicht</a> einzeln gestartet.
+<p class="lead">
+  Hier legen Sie fest, welche LamaPoll-Umfragen eine Bestätigungs-Mail
+  verschicken und welche Mail das ist. Gestartet wird auf der
+  <a href="/">Übersicht</a>.
 </p>
+{{> messages}} {{#if hasKey}} {{#each forms}}
+<section class="card" id="form-{{pollId}}">
+  <div class="card-head">
+    <h2>{{title}}</h2>
+    {{#if enabled}}<span class="badge ok">Aktiv</span>{{else}}<span
+      class="badge"
+      >Nicht gestartet</span
+    >{{/if}}
+  </div>
 
-{{#each forms}}
-<div class="card">
-  <h2>{{title}} <span class="muted">#{{pollId}}</span></h2>
-  <form method="post" action="/forms/{{pollId}}/fields">
+  {{#if noChoices}}
+  <p class="notice warn">
+    In dieser Umfrage gibt es keine Textfelder. Für die Bestätigungs-Mail
+    braucht sie eine Frage, in der man seine E-Mail-Adresse einträgt. Ergänzen
+    Sie die Frage in LamaPoll und laden Sie dann unten unter „Weitere Aktionen“
+    die Fragen neu.
+  </p>
+  {{/if}}
+
+  <form method="post" action="/forms/{{pollId}}">
+    <label
+      >In welcher Frage steht die E-Mail-Adresse?
+      <span class="hint">An diese Adresse geht die Bestätigung.</span>
+      <select name="emailVar" required>
+        {{> options emailOptions}}
+      </select>
+    </label>
+    {{#if needsEmail}}
+    <p class="muted">Ohne diese Angabe kann das Formular nicht starten.</p>
+    {{/if}}
+
     <div class="row">
-      <div>
-        <label for="emailVar-{{pollId}}">E-Mail-Feld (Pflicht)</label
-        ><select name="emailVar" id="emailVar-{{pollId}}">
-          {{> options emailOptions}}
-        </select>
-      </div>
-      <div>
-        <label for="firstNameVar-{{pollId}}">Vorname-Feld (optional)</label
-        ><select name="firstNameVar" id="firstNameVar-{{pollId}}">
+      <label
+        >Frage mit dem Vornamen
+        <span class="hint">Optional, für die Anrede („Hallo Anna“).</span>
+        <select name="firstNameVar">
           {{> options firstNameOptions}}
         </select>
-      </div>
-      <div>
-        <label for="lastNameVar-{{pollId}}">Nachname-Feld (optional)</label
-        ><select name="lastNameVar" id="lastNameVar-{{pollId}}">
+      </label>
+      <label
+        >Frage mit dem Nachnamen
+        <span class="hint">Optional.</span>
+        <select name="lastNameVar">
           {{> options lastNameOptions}}
         </select>
-      </div>
+      </label>
     </div>
-    <p class="muted">
-      Zur Auswahl stehen die Textfelder der Umfrage ({{choiceCount}}). Der Name
-      wird für die Anrede genutzt.
-    </p>
-    <p><button>Felder speichern</button></p>
-  </form>
-  <form method="post" action="/forms/{{pollId}}/template">
-    <label for="templateId-{{pollId}}"
-      >Mail-Text <a href="/templates" class="muted">(bearbeiten)</a></label
-    >
-    <select name="templateId" id="templateId-{{pollId}}">
-      {{> options templateOptions}}
-    </select>
-    <p><button class="secondary">Mail-Text übernehmen</button></p>
-  </form>
-  <form method="post" action="/forms/{{pollId}}/refresh">
-    <button class="secondary small">Fragen neu laden</button>
-    <span class="muted">falls das Formular geändert wurde</span>
-  </form>
-  <details>
-    <summary>Formular entfernen</summary>
-    <form method="post" action="/forms/{{pollId}}/remove">
-      <label
-        ><input type="checkbox" name="confirm" value="1" required /> Alle
-        Einträge dieses Formulars löschen</label
+
+    <label
+      >Welche Mail wird verschickt?
+      <span class="hint"
+        >Die Texte bearbeiten Sie unter
+        <a href="/templates">Mail-Texte</a>.</span
       >
-      <p><button class="secondary small">Entfernen</button></p>
+      <select name="templateId">
+        {{> options templateOptions}}
+      </select>
+    </label>
+
+    <div class="actions"><button>Speichern</button></div>
+  </form>
+
+  <details class="more">
+    <summary>Weitere Aktionen</summary>
+    <form method="post" action="/forms/{{pollId}}/refresh">
+      <p class="muted">
+        Haben Sie die Umfrage in LamaPoll geändert (z. B. eine Frage
+        hinzugefügt)? Dann hier die Fragen neu laden.
+      </p>
+      <button class="secondary small">Fragen aus LamaPoll neu laden</button>
+    </form>
+    <form method="post" action="/forms/{{pollId}}/remove">
+      <h3>Formular entfernen</h3>
+      <p class="muted">
+        Es werden keine Mails mehr für dieses Formular verschickt. Die Liste
+        seiner Anmeldungen wird hier gelöscht (in LamaPoll bleibt alles
+        erhalten).
+      </p>
+      <label class="choice"
+        ><input type="checkbox" name="confirm" value="1" required />
+        <span>Ja, „{{title}}“ entfernen</span></label
+      >
+      <div class="actions"><button class="danger small">Entfernen</button></div>
     </form>
   </details>
-</div>
-{{else}}
-<p>Noch kein Formular.</p>
+</section>
 {{/each}}
 
-<div class="card">
-  <h2>Formular hinzufügen</h2>
+<section class="card">
+  <h2>
+    {{#if forms.length}}Weiteres Formular hinzufügen{{else}}Erstes Formular
+    hinzufügen{{/if}}
+  </h2>
   {{#if pollsLoaded}} {{#if addOptions}}
   <form method="post" action="/forms">
-    <label for="add-pollId">Umfrage</label>
-    <select name="pollId" id="add-pollId">
-      {{> options addOptions}}
-    </select>
-    <p><button>Hinzufügen</button></p>
+    <label
+      >Welche Umfrage aus LamaPoll?<select name="pollId" required>
+        {{> options addOptions}}
+      </select></label
+    >
+    <div class="actions"><button>Hinzufügen</button></div>
   </form>
   {{else if hasPolls}}
-  <p class="muted">Alle Umfragen sind schon hinzugefügt.</p>
+  <p class="muted">Alle Ihre Umfragen aus LamaPoll sind schon hinzugefügt.</p>
   {{else}}
-  <p class="muted">Keine Umfragen in diesem LamaPoll-Konto.</p>
+  <p class="muted">
+    In Ihrem LamaPoll-Konto gibt es noch keine Umfrage. Legen Sie dort eine an,
+    dann erscheint sie hier.
+  </p>
   {{/if}} {{else}}
-  <p class="err">Umfragen konnten nicht geladen werden: {{pollsError}}</p>
+  <div class="notice bad">
+    <p>
+      Die Umfragen konnten nicht von LamaPoll geladen werden. Bitte später noch
+      einmal versuchen. Bleibt das so, sollte der Administrator unter
+      <a href="/settings">Einstellungen</a> den API-Schlüssel prüfen.
+    </p>
+    <details class="tech">
+      <summary>Technische Details</summary>
+      <p>{{pollsError}}</p>
+    </details>
+  </div>
   {{/if}}
-</div>
+</section>
+
 {{else}}
-<p class="warn">
-  Erst den LamaPoll API-Schlüssel unter
-  <a href="/settings">Einstellungen</a> eintragen, dann hier Formulare
-  hinzufügen.
-</p>
+<div class="notice warn">
+  <p>
+    <strong>Erst muss LamaPoll verbunden werden.</strong> Das erledigt der
+    Administrator einmalig unter
+    <a href="/settings">Einstellungen</a> (API-Schlüssel). Danach können Sie
+    hier Formulare hinzufügen.
+  </p>
+</div>
 {{/if}}

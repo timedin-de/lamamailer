@@ -18,6 +18,19 @@ All notable changes to lamamailer are documented here. The format follows
 - New page _Formulare_ to add and remove forms and pick their fields and template. _Einstellungen_ now only holds the
   global settings (API key, technical options, SMTP, sending rules).
 - The dashboard shows a card per form (state, last poll, counts); the signup list has a form column and a form filter.
+- The admin UI is made for non-technical users: statuses and reasons in plain German ("Fehlgeschlagen: Die
+  E-Mail-Adresse ist ungültig") with technical details folded away, relative times, one clear action per form card,
+  "Ist angekommen" / "Nochmal senden" for mails with an unclear status, and questions by their text instead of
+  variable names. A form's fields and mail text are saved with one button.
+- Mail texts are edited in a visual editor (bold, headings, lists, links) with buttons that insert personal details
+  as named chips ("Vorname", "Alle Antworten"); pasted text arrives without formatting. "HTML bearbeiten" stays
+  available for advanced users.
+- The settings page starts with an overview of what is set up, explains every field and fills in the usual SMTP
+  port for the chosen encryption.
+
+### Fixed
+
+- A form without a chosen e-mail question showed the first question as if it were chosen.
 
 ### Changed
 
