@@ -5,6 +5,26 @@ All notable changes to lamamailer are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-01
+
+### Added
+
+- One API key can now watch several forms (polls). Each form has its own e-mail and name fields and is started and
+  paused on its own; the "mail existing signups?" question is asked per form. A form whose polls fail backs off on its
+  own without slowing the others.
+- Mail texts are now named templates (_Mail-Texte_): create, edit, delete and pick a default. Each form sends the
+  default template unless another one is chosen for it, and several forms can share one. The page has a template
+  selector and shows which forms use the template.
+- New page _Formulare_ to add and remove forms and pick their fields and template. _Einstellungen_ now only holds the
+  global settings (API key, technical options, SMTP, sending rules).
+- The dashboard shows a card per form (state, last poll, counts); the signup list has a form column and a form filter.
+
+### Changed
+
+- Instead of switching the poll, remove a form and add another. Removing a form deletes only that form's signups.
+- Existing installations are migrated on the first start: the configured poll becomes the first form with its
+  signups, fields and state, and its mail text becomes the default template, so mails stay the same.
+
 ## [1.1.0] - 2026-11-07
 
 ### Added

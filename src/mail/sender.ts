@@ -1,9 +1,9 @@
 // Works through the queue: claim a row, render the mail, send it, record the outcome.
 import type { Store, Signup } from "../core/store.ts";
-import type { Settings } from "../core/settings.ts";
+import { mailTemplateOf, type Settings } from "../core/settings.ts";
 import type { Mailer } from "./mailer.ts";
 import { renderMail, type MailContext } from "./template.ts";
-import { sleep } from "../core/util.ts";
+import { errorMessage, sleep } from "../core/util.ts";
 
 export interface SenderDeps {
   store: Store;
@@ -57,12 +57,18 @@ export class Sender {
   async sendNext(): Promise<boolean> {
     const { store, settings } = this.#d;
     const s = settings.get();
-    if (!s.enabled) return false;
+    const started = settings.startedForms(s);
+    if (started.length === 0) return false;
 
     const now = this.#d.now();
     if (now < this.#pausedUntil) return false;
-    const row = store.claim(now); // the row is now "sending"
+    // Only rows of started forms; the row is now "sending".
+    const row = store.claim(
+      now,
+      started.map((f) => f.pollId),
+    );
     if (!row) return false;
+    const form = started.find((f) => f.pollId === row.pollId)!;
 
     if (s.perAddressCap > 0) {
       // The claimed row itself counts as one, hence ">" and not ">=".
@@ -76,7 +82,8 @@ export class Sender {
       }
     }
 
-    const mail = renderMail(s.subject, s.body, contextOf(row, s.siteUrl));
+    const { subject, body } = mailTemplateOf(s, form);
+    const mail = renderMail(subject, body, contextOf(row, s.siteUrl));
     try {
       await this.#d.getMailer().send({
         to: row.email,
@@ -86,7 +93,7 @@ export class Sender {
         text: mail.text,
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = errorMessage(err);
       const failedAt = this.#d.now(); // a send can take longer than the first backoff
       if (row.attempts >= s.maxAttempts)
         store.markFinal(row.id, "failed", message);

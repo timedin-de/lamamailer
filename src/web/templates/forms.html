@@ -1,0 +1,90 @@
+<h1>Formulare</h1>
+{{> messages}} {{#if hasKey}}
+<p class="muted">
+  Jedes Formular hat eigene Felder und einen eigenen Mail-Text und wird auf der
+  <a href="/">Übersicht</a> einzeln gestartet.
+</p>
+
+{{#each forms}}
+<div class="card">
+  <h2>{{title}} <span class="muted">#{{pollId}}</span></h2>
+  <form method="post" action="/forms/{{pollId}}/fields">
+    <div class="row">
+      <div>
+        <label for="emailVar-{{pollId}}">E-Mail-Feld (Pflicht)</label
+        ><select name="emailVar" id="emailVar-{{pollId}}">
+          {{> options emailOptions}}
+        </select>
+      </div>
+      <div>
+        <label for="firstNameVar-{{pollId}}">Vorname-Feld (optional)</label
+        ><select name="firstNameVar" id="firstNameVar-{{pollId}}">
+          {{> options firstNameOptions}}
+        </select>
+      </div>
+      <div>
+        <label for="lastNameVar-{{pollId}}">Nachname-Feld (optional)</label
+        ><select name="lastNameVar" id="lastNameVar-{{pollId}}">
+          {{> options lastNameOptions}}
+        </select>
+      </div>
+    </div>
+    <p class="muted">
+      Zur Auswahl stehen die Textfelder der Umfrage ({{choiceCount}}). Der Name
+      wird für die Anrede genutzt.
+    </p>
+    <p><button>Felder speichern</button></p>
+  </form>
+  <form method="post" action="/forms/{{pollId}}/template">
+    <label for="templateId-{{pollId}}"
+      >Mail-Text <a href="/templates" class="muted">(bearbeiten)</a></label
+    >
+    <select name="templateId" id="templateId-{{pollId}}">
+      {{> options templateOptions}}
+    </select>
+    <p><button class="secondary">Mail-Text übernehmen</button></p>
+  </form>
+  <form method="post" action="/forms/{{pollId}}/refresh">
+    <button class="secondary small">Fragen neu laden</button>
+    <span class="muted">falls das Formular geändert wurde</span>
+  </form>
+  <details>
+    <summary>Formular entfernen</summary>
+    <form method="post" action="/forms/{{pollId}}/remove">
+      <label
+        ><input type="checkbox" name="confirm" value="1" required /> Alle
+        Einträge dieses Formulars löschen</label
+      >
+      <p><button class="secondary small">Entfernen</button></p>
+    </form>
+  </details>
+</div>
+{{else}}
+<p>Noch kein Formular.</p>
+{{/each}}
+
+<div class="card">
+  <h2>Formular hinzufügen</h2>
+  {{#if pollsLoaded}} {{#if addOptions}}
+  <form method="post" action="/forms">
+    <label for="add-pollId">Umfrage</label>
+    <select name="pollId" id="add-pollId">
+      {{> options addOptions}}
+    </select>
+    <p><button>Hinzufügen</button></p>
+  </form>
+  {{else if hasPolls}}
+  <p class="muted">Alle Umfragen sind schon hinzugefügt.</p>
+  {{else}}
+  <p class="muted">Keine Umfragen in diesem LamaPoll-Konto.</p>
+  {{/if}} {{else}}
+  <p class="err">Umfragen konnten nicht geladen werden: {{pollsError}}</p>
+  {{/if}}
+</div>
+{{else}}
+<p class="warn">
+  Erst den LamaPoll API-Schlüssel unter
+  <a href="/settings">Einstellungen</a> eintragen, dann hier Formulare
+  hinzufügen.
+</p>
+{{/if}}

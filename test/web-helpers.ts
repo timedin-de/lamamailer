@@ -63,7 +63,7 @@ export class FakeMailer implements SmtpMailer {
 }
 
 export interface Fakes {
-  api: ApiClient & { keys: string[]; failKey: boolean };
+  api: ApiClient & { keys: string[]; failKey: boolean; polls: LamaPoll[] };
   mailer: FakeMailer;
 }
 
@@ -77,10 +77,11 @@ export async function startApp(
   const api = {
     keys: [] as string[],
     failKey: false,
+    polls: POLLS,
     async listPolls() {
       if (api.failKey)
         throw new Error("API-Schlüssel ungültig oder ohne Zugriff (HTTP 401)");
-      return POLLS;
+      return api.polls;
     },
     async listQuestions() {
       return QUESTIONS;

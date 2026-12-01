@@ -3,9 +3,10 @@
 Sends an automatic confirmation e-mail for every new LamaPoll signup. LamaPoll has no webhooks, so the
 service polls the `legacyResults` export, queues new submissions in SQLite and sends them over your SMTP server.
 
-**Everything is configured in the admin UI.** The only thing you type is the LamaPoll API key; then you pick
-the poll (form) from a list and the e-mail field (and optional first/last name) from the poll's questions.
-Mail text, SMTP, sending rules, pause/resume and queue management are in the UI too.
+**Everything is configured in the admin UI.** The only thing you type is the LamaPoll API key; then you add one or
+more polls (forms) from a list and pick each form's e-mail field (and optional first/last name) from its questions.
+Every form sends a mail template of your choice (or the default one) and is started and paused on its own. SMTP, sending rules and queue management are in
+the UI too.
 
 One submission = one mail. The same address signing up twice gets two mails (capped by "Mails pro Adresse und Stunde").
 
@@ -24,7 +25,11 @@ HOST=127.0.0.1 PORT=3000 DATA_DIR=./data npm start
 ```
 
 On the first start the log prints a **Setup-Code**. Open the address, enter the code and choose the admin password.
-Then follow the pages: _Einstellungen_ (1 LamaPoll, 2 SMTP, 3 sending rules), _Mail-Text_, then _Übersicht → Starten_.
+Then follow the pages: _Einstellungen_ (1 LamaPoll API key, 2 SMTP, 3 sending rules), _Formulare_ (add forms, pick
+fields and mail template), _Mail-Texte_, then _Übersicht → Starten_ for each form.
+
+Updating from 1.1: the configured poll becomes the first form with its signups, fields and state; its mail text becomes
+the default template.
 
 The only environment variables are `HOST` (default `127.0.0.1`), `PORT` (default `3000`) and `DATA_DIR` (default `./data`).
 The SQLite file in `DATA_DIR` holds the API key and SMTP password (file mode 600, directory mode 700): back it up nightly, keep it private.
@@ -55,17 +60,23 @@ Put Caddy in front for HTTPS (`deploy/Caddyfile`) and allow only ports 22, 80 an
 automatically gets the `Secure` flag (via `X-Forwarded-Proto`). Set SPF, DKIM and DMARC for the sender domain: that matters
 more for deliverability than anything in this code.
 
-## Mail template
+## Mail templates
 
-HTML with placeholders: `{name}` `{first_name}` `{last_name}` `{email}` `{site_url}` `{answers}` (table of all answers,
+Mail texts are kept as named templates under _Mail-Texte_. One is the default; every form sends the default unless you
+pick another template for it under _Formulare_, and several forms can share one template. Changing the default
+template changes every form that has no own choice.
+
+Each template is HTML with placeholders: `{name}` `{first_name}` `{last_name}` `{email}` `{site_url}` `{answers}` (table of all answers,
 decoded to readable labels) and `{field:V60}` (one answer by variable name). The editor has preview (sandboxed), a warning for
 unknown placeholders (e.g. a typo like `{frist_name}`), and "Test-Mail senden".
 
 ## How it behaves
 
-- **First start:** signups that already exist when you click _Starten_ are not mailed (your choice in the UI).
-- **Polling:** every 20 s (configurable) with a date-only `dateFrom` one day back (switchable to date and time); known submissions
-  are ignored by their `vID`. Failed polls back off up to 5 minutes and show up in the dashboard.
+- **First start:** signups that already exist when you click _Starten_ for a form are not mailed (your choice in the UI).
+- **Polling:** every started form every 20 s (configurable) with a date-only `dateFrom` one day back (switchable to date
+  and time); known submissions are ignored by their `vID` (per form). A form whose polls fail backs off up to 5 minutes
+  without slowing the others; the error shows up on its dashboard card.
+- **Removing a form** deletes its signups; adding it again starts from scratch.
 - **Restart safe:** a row is marked `sending` before the SMTP call. If the server dies mid-send, that row is _not_
   resent automatically; the dashboard flags it and you choose "Bestätigen" (it was delivered) or "Erneut".
 - **Security:** setup code on first start, scrypt password hashes, `HttpOnly` + `SameSite=Strict` session cookie,
