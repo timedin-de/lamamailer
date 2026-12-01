@@ -12,8 +12,10 @@ HOST, PORT, DATA_DIR.
 
 ## Workflow rules (mandatory)
 
-1. **TypeScript** for all Node code. Node >= 24 runs `.ts` directly (type stripping): use `.ts` import extensions,
-   `import type`, no enums / parameter properties (`erasableSyntaxOnly`). `npm run typecheck` must be clean.
+1. **TypeScript only**, server and browser code alike (no hand-written `.js`). `tsc` compiles to `dist/`
+   (`npm run build`): `tsconfig.json` for server/tests/scripts (relative imports keep their `.ts` extension, rewritten
+   on emit), `tsconfig.client.json` for `src/web/client/` (DOM types) -> `/static/*.js`. Non-TS files under `src/` are
+   copied by `scripts/copy-assets.ts`. `npm run typecheck` must be clean.
 2. **Red tests first.** Write the failing test, see it fail for the right reason, then implement.
 3. **Few, meaningful commits** (per module/feature), Conventional Commits (`feat(scope): ...`), with the harness
    `Co-Authored-By` trailer. Run `npm run typecheck && npm test` before committing.
@@ -26,7 +28,7 @@ HOST, PORT, DATA_DIR.
 ## Commands
 
 ```sh
-npm test | npm run typecheck | npm start
+npm run build | npm test (builds, then runs dist/test) | npm run typecheck | npm start (runs dist/src/server.js)
 ```
 
 ## Layout
@@ -45,6 +47,8 @@ src/mail/template.ts       placeholder engine + answers table | default-body.htm
 src/web/app.ts             Express admin app: setup/login, dashboard, forms, mail templates, settings, account
 src/web/views.ts           prepares page data and renders src/web/templates/*.html (Handlebars, German UI)
 src/web/templates/         layout.html, one file per page, partials/ | static/style.css served at /static
+src/web/client/            browser TypeScript (progressive enhancement only; pages work without JS) -> /static/app.js
+scripts/                   build helpers (copy-assets.ts)
 src/web/auth.ts            scrypt password hashes, tokens
 test/                      node:test; fakes via small interfaces (ResultsSource, Mailer, ApiClient), injectable clocks
 ```

@@ -24,6 +24,9 @@ All notable changes to lamamailer are documented here. The format follows
 - Instead of switching the poll, remove a form and add another. Removing a form deletes only that form's signups.
 - Existing installations are migrated on the first start: the configured poll becomes the first form with its
   signups, fields and state, and its mail text becomes the default template, so mails stay the same.
+- The sources are now compiled with `tsc` (`npm run build`) instead of run directly. **Upgrade note:** run
+  `npm ci && npm run build`; the entry point is `dist/src/server.js` (update custom systemd units, see
+  `deploy/lamamailer.service`). The Docker image builds itself.
 
 ## [1.1.0] - 2026-11-07
 

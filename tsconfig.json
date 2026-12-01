@@ -1,16 +1,19 @@
 {
+  // Server, tests and build scripts. `npm run build` compiles them to dist/ (browser code: tsconfig.client.json).
   "compilerOptions": {
     "target": "es2023",
     "module": "nodenext",
     "moduleResolution": "nodenext",
     "strict": true,
-    "noEmit": true,
-    "allowImportingTsExtensions": true,
-    "erasableSyntaxOnly": true,
+    "rootDir": ".",
+    "outDir": "dist",
+    "sourceMap": true,
+    "rewriteRelativeImportExtensions": true,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
     "types": ["node"],
     "noUncheckedIndexedAccess": false
   },
-  "include": ["src", "test"]
+  "include": ["src", "test", "scripts"],
+  "exclude": ["src/web/client"]
 }

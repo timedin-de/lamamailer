@@ -17,10 +17,10 @@ One submission = one mail. The same address signing up twice gets two mails (cap
 
 ## Run it
 
-Requires Node.js 24+ (runs the TypeScript sources directly, no build step).
+Requires Node.js 24+. The TypeScript sources are compiled with `tsc` to `dist/`.
 
 ```sh
-npm install --omit=dev
+npm ci && npm run build
 HOST=127.0.0.1 PORT=3000 DATA_DIR=./data npm start
 ```
 
@@ -38,8 +38,9 @@ The SQLite file in `DATA_DIR` holds the API key and SMTP password (file mode 600
 
 ```sh
 sudo useradd --system --home /var/lib/lamamailer lamamailer
-sudo mkdir -p /opt/lamamailer && sudo cp -r src package.json package-lock.json /opt/lamamailer/
-cd /opt/lamamailer && sudo npm install --omit=dev
+npm ci && npm run build   # in your checkout
+sudo mkdir -p /opt/lamamailer && sudo cp -r dist package.json package-lock.json /opt/lamamailer/
+cd /opt/lamamailer && sudo npm ci --omit=dev
 sudo cp deploy/lamamailer.service /etc/systemd/system/ && sudo systemctl enable --now lamamailer
 journalctl -u lamamailer | grep Setup-Code
 ```
@@ -85,8 +86,9 @@ unknown placeholders (e.g. a typo like `{frist_name}`), and "Test-Mail senden".
 ## Development
 
 ```sh
-npm test            # node:test, no network needed
-npm run typecheck   # tsc --noEmit
+npm run build       # tsc -> dist/ (server + browser script), copies templates/CSS
+npm test            # builds, then runs node:test on dist/test; no network needed
+npm run typecheck   # tsc --noEmit for server and browser code
 ```
 
 See `AGENTS.md` for the workflow rules.
