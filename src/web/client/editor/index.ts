@@ -5,6 +5,7 @@
 import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { toEditorHtml, toMailHtml } from "./convert.ts";
+import { formatHtml } from "./format-html.ts";
 import { placeholderNode } from "./placeholder.ts";
 import { rawBlock, rawInline } from "./raw-html.ts";
 import { applyMailCss } from "./scoped-css.ts";
@@ -66,19 +67,29 @@ export function setupMailEditor(): void {
   });
   applyMailCss(editor, mount);
 
-  // "HTML bearbeiten" for advanced users: the textarea itself, e.g. to change a locked block.
+  // "HTML bearbeiten" for advanced users: the textarea itself, e.g. to change a locked block. It opens formatted;
+  // "Formatieren" tidies up hand-typed HTML.
   let htmlMode = false;
   const toggle = document.createElement("button");
   toggle.type = "button";
-  const toolbar = createToolbar(editor, [toggle]);
+  const format = document.createElement("button");
+  format.type = "button";
+  format.textContent = "Formatieren";
+  format.title = "HTML einrücken und übersichtlich umbrechen";
+  format.addEventListener("click", () => {
+    textarea.value = formatHtml(textarea.value);
+    textarea.focus();
+  });
+  const toolbar = createToolbar(editor, [toggle, format]);
   mount.before(toolbar.element);
 
   function setHtmlMode(on: boolean): void {
-    if (on) textarea!.value = toMailHtml(editor.getHTML());
+    if (on) textarea!.value = formatHtml(toMailHtml(editor.getHTML()));
     else editor.commands.setContent(toEditorHtml(textarea!.value));
     htmlMode = on;
     textarea!.hidden = !on;
     mount.hidden = on;
+    format.hidden = !on;
     toolbar.setEnabled(!on);
     toggle.textContent = on ? "Zurück zur normalen Ansicht" : "HTML bearbeiten";
     toggle.title = on ? "" : "Für Fortgeschrittene";

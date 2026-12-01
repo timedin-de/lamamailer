@@ -26,7 +26,8 @@ All notable changes to lamamailer are documented here. The format follows
   as named chips ("Vorname", "Alle Antworten"); pasted text arrives without formatting. "HTML bearbeiten" stays
   available for advanced users. Styled HTML keeps working in the editor: inline and block styles (`style`, `class`,
   `<div>` boxes, `<font>`) stay editable and visible, `<style>` rules apply in the editor, and what it cannot edit
-  (tables, images, CSS, scripts) is kept unchanged as a locked block that shows how it looks.
+  (tables, images, CSS, scripts) is kept unchanged as a locked block that shows how it looks. "HTML bearbeiten"
+  shows the HTML indented and one block per line; "Formatieren" tidies up hand-typed HTML.
 - The settings page starts with an overview of what is set up, explains every field and fills in the usual SMTP
   port for the chosen encryption.
 
