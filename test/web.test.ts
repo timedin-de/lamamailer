@@ -1,13 +1,13 @@
-import { test } from "node:test";
 import assert from "node:assert/strict";
-import { formKey, type NewSignup } from "../src/core/store.ts";
+import { test } from "node:test";
 import { newForm } from "../src/core/settings.ts";
+import { formKey, type NewSignup } from "../src/core/store.ts";
 import {
   Browser,
-  startApp,
   PASSWORD,
   QUESTIONS,
   SETUP_TOKEN,
+  startApp,
 } from "./web-helpers.ts";
 
 // ---------- first-run setup, login, sessions ----------
@@ -684,7 +684,10 @@ test("templates page: default template with placeholder help and its users; savi
   assert.match(page.html, /<select name="id" data-autosubmit>/); // picking a template opens it
   const old = await t.browser.get("/template"); // 1.1 bookmark
   assert.deepEqual([old.status, old.location], [301, "/templates"]);
-  assert.equal((await t.browser.get("/static/app.js")).status, 200);
+  const js = await t.browser.get("/static/app.js"); // compiled from src/web/client/app.ts
+  assert.match(js.res.headers.get("content-type") ?? "", /javascript/);
+  assert.match(js.html, /data-autosubmit/);
+  assert.doesNotMatch(js.html, /HTMLSelectElement/); // types are stripped
 
   assert.equal(
     (

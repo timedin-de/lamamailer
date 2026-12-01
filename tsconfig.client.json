@@ -1,0 +1,15 @@
+{
+  // Browser code only: DOM types, no Node types. Emits plain scripts next to the static files.
+  "compilerOptions": {
+    "target": "es2022",
+    "module": "es2022",
+    "moduleResolution": "bundler",
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "types": [],
+    "strict": true,
+    "skipLibCheck": true,
+    "rootDir": "src/web/client",
+    "outDir": "dist/src/web/static"
+  },
+  "include": ["src/web/client"]
+}

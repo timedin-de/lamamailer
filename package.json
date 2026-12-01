@@ -18,15 +18,16 @@
   "homepage": "https://github.com/timedin-de/lamamailer#readme",
   "type": "module",
   "files": [
-    "src"
+    "dist/src"
   ],
   "engines": {
     "node": ">=24"
   },
   "scripts": {
-    "start": "node --disable-warning=ExperimentalWarning src/server.ts",
-    "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.ts\"",
-    "typecheck": "tsc",
+    "build": "rm -rf dist && tsc && tsc -p tsconfig.client.json && node dist/scripts/copy-assets.js",
+    "start": "node --disable-warning=ExperimentalWarning dist/src/server.js",
+    "test": "npm run build && node --disable-warning=ExperimentalWarning --enable-source-maps --test \"dist/test/*.test.js\"",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.client.json --noEmit",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check ."

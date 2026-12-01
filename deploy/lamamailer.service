@@ -7,7 +7,7 @@ Wants=network-online.target
 User=lamamailer
 WorkingDirectory=/opt/lamamailer
 # Run node directly (not "npm start"), so SIGTERM reaches the app and it shuts down cleanly.
-ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning src/server.ts
+ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning dist/src/server.js
 Environment=HOST=127.0.0.1 PORT=3000 DATA_DIR=/var/lib/lamamailer
 StateDirectory=lamamailer
 Restart=always
