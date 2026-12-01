@@ -34,6 +34,20 @@ test("fills known placeholders in subject and body", () => {
   );
 });
 
+test("the text is wrapped in the mail layout (width, font), so the editor only holds content", () => {
+  const r = renderMail("s", "<p>Hallo</p>", ctx);
+  assert.match(
+    r.html,
+    /^<div style="[^"]*max-width:560px[^"]*font-family:[^"]*"><p>Hallo<\/p><\/div>$/,
+  );
+});
+
+test("{answers} alone in a paragraph (as the editor saves it) becomes the table, not a table inside <p>", () => {
+  const r = renderMail("s", "<p>a</p><p>{answers}</p><p> {answers} </p>", ctx);
+  assert.doesNotMatch(r.html, /<p>\s*<h2|<p>\s*<table/);
+  assert.equal(r.html.match(/<table/g)?.length, 2);
+});
+
 test("escapes HTML in values so signups cannot inject markup", () => {
   const evil: MailContext = {
     ...ctx,

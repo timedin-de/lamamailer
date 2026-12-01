@@ -105,6 +105,11 @@ function fill(
   });
 }
 
+// Every mail gets the same frame (width, font, colour); mail texts only hold the content. Inline styles,
+// because many mail programs ignore <style>.
+const LAYOUT_STYLE =
+  "max-width:560px;margin:24px auto;padding:20px;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#222;";
+
 export function renderMail(
   subjectTemplate: string,
   bodyTemplate: string,
@@ -115,13 +120,16 @@ export function renderMail(
     .split(/\s+/)
     .filter(Boolean)
     .join(" "); // one line: no header injection
-  const html = fill(
-    bodyTemplate,
+  // The editor keeps {answers} in its own paragraph; a table must not sit inside <p>.
+  const body = bodyTemplate.replace(/<p>\s*\{answers\}\s*<\/p>/g, "{answers}");
+  const content = fill(
+    body,
     ctx,
     escapeHtml,
     unknown,
     answersTable(ctx.answers),
   );
+  const html = `<div style="${LAYOUT_STYLE}">${content}</div>`;
   return { subject, html, text: htmlToText(html), unknown: [...unknown] };
 }
 

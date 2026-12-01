@@ -27,6 +27,8 @@ All notable changes to lamamailer are documented here. The format follows
 - The sources are now compiled with `tsc` (`npm run build`) instead of run directly. **Upgrade note:** run
   `npm ci && npm run build`; the entry point is `dist/src/server.js` (update custom systemd units, see
   `deploy/lamamailer.service`). The Docker image builds itself.
+- Every mail now gets the same frame (width, font, colours), added when sending. Mail texts only hold the content;
+  existing texts that bring their own frame keep working.
 
 ## [1.1.0] - 2026-11-07
 
