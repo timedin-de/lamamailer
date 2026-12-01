@@ -226,6 +226,59 @@ test("poll wait doubles per consecutive failure, capped at 5 minutes, never belo
   assert.equal(pollWaitMs(600_000, 3), 600_000);
 });
 
+for (const [format, takesMs] of [
+  ["date", 30 * 3_600_000],
+  ["datetime", 14 * 60_000],
+] as const)
+  test(`a signup started at 23:56 and finished the next day is still picked up (${format})`, async () => {
+    // Like LamaPoll: dateFrom filters on the START of a submission; only finished ones are returned.
+    const t = setup({ dateFromFormat: format });
+    const subs: { start: number; done: number; row: CsvRow }[] = [];
+    const source: ResultsSource = {
+      async legacyResults(_id, o) {
+        const from = o.dateFrom ? Date.parse(o.dateFrom) : -Infinity;
+        return subs
+          .filter((s) => s.done <= t.state.now && s.start >= from)
+          .map((s) => s.row);
+      },
+    };
+    const poller = new Poller({
+      store: t.store,
+      settings: t.settings,
+      createSource: () => source,
+      now: () => t.state.now,
+    });
+    const night = Date.UTC(2026, 9, 7, 23, 56);
+    t.state.now = night - 60_000;
+    await poller.pollOnce(); // first run
+    subs.push({ start: night, done: night + takesMs, row: row("9", "n@x.de") });
+    // poll every minute for two days; the window moves past the start date before it is finished
+    for (let i = 0; i < 2 * 24 * 60; i++) {
+      t.state.now += 60_000;
+      await poller.pollOnce();
+    }
+    assert.deepEqual(
+      t.store.list("", 10).map((r) => [r.key, r.status]),
+      [["id:9", "pending"]],
+    );
+  });
+
+test("a full fetch without dateFrom runs once an hour as a safety net", async () => {
+  const t = setup();
+  await t.poller.pollOnce(); // first run: full
+  for (let i = 0; i < 60; i++) {
+    t.state.now += 60_000;
+    await t.poller.pollOnce();
+  }
+  const full = t.calls
+    .map((c, i) => [i, c.opts.dateFrom])
+    .filter(([, d]) => d === undefined);
+  assert.deepEqual(
+    full.map(([i]) => i),
+    [0, 60],
+  );
+});
+
 test("a result that arrives after the poll was switched is thrown away", async () => {
   const t = setup();
   const source: ResultsSource = {

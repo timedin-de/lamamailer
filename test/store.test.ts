@@ -236,7 +236,13 @@ test("sessions are valid until they expire and can be deleted", () => {
 test("clearPollData removes every signup and the per-poll state, but keeps settings and sessions", () => {
   const s = new Store(join(tempDir(), "t.db"));
   s.addSignups([p("id:1", "a@x.de"), p("id:2", "b@x.de")], 1000, 1000);
-  for (const k of ["last_poll", "activated", "settings", "admin_hash"])
+  for (const k of [
+    "last_poll",
+    "activated",
+    "full_fetch_at",
+    "settings",
+    "admin_hash",
+  ])
     s.setKv(k, "1");
   s.createSession("tok", 5000);
   s.clearPollData();
@@ -248,8 +254,9 @@ test("clearPollData removes every signup and the per-poll state, but keeps setti
       s.firstRunDone(),
       s.getKv("last_poll"),
       s.getKv("activated"),
+      s.getKv("full_fetch_at"),
     ],
-    [null, false, null, null],
+    [null, false, null, null, null],
   );
   assert.deepEqual(
     [s.getKv("settings"), s.getKv("admin_hash"), s.sessionValid("tok", 1000)],
