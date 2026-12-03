@@ -5,6 +5,15 @@ All notable changes to lamamailer are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-03
+
+### Added
+
+- Login via SSO: with `AUTH_HEADER` set (e.g. `X-Forwarded-Email`), an auth proxy such as oauth2-proxy logs users in
+  instead of the admin password. The user name is shown in the menu; setup code, password, _Konto_ and logout are
+  gone in this mode. `deploy/sso/` has a Docker Compose example (Caddy, oauth2-proxy, lamamailer) where only
+  members of one OpenID Connect group may open the app.
+
 ## [1.3.0] - 2026-12-03
 
 ### Changed

@@ -1,0 +1,61 @@
+# lamamailer behind SSO: Caddy (HTTPS) -> oauth2-proxy (any OpenID Connect provider) -> lamamailer.
+# Only users the proxy lets through (members of OIDC_ALLOWED_GROUP) reach the app.
+#
+#   cp .env.example .env   # fill in the values
+#   docker compose up -d --build
+#
+# lamamailer publishes no port: it is reachable only from Caddy inside this network, which is what makes
+# trusting AUTH_HEADER safe. The identity provider itself runs elsewhere.
+
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      MAILER_HOST: ${MAILER_HOST}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - oauth2-proxy
+      - lamamailer
+
+  oauth2-proxy:
+    image: quay.io/oauth2-proxy/oauth2-proxy:latest # pin a version in production
+    restart: unless-stopped
+    environment:
+      OAUTH2_PROXY_PROVIDER: oidc
+      OAUTH2_PROXY_OIDC_ISSUER_URL: ${OIDC_ISSUER_URL}
+      OAUTH2_PROXY_CLIENT_ID: ${OIDC_CLIENT_ID}
+      OAUTH2_PROXY_CLIENT_SECRET: ${OIDC_CLIENT_SECRET}
+      OAUTH2_PROXY_CODE_CHALLENGE_METHOD: S256
+      OAUTH2_PROXY_REDIRECT_URL: https://${MAILER_HOST}/oauth2/callback
+      # Who may log in: members of this group (read from the ID token claim below). Everyone else is refused.
+      OAUTH2_PROXY_ALLOWED_GROUPS: ${OIDC_ALLOWED_GROUP}
+      OAUTH2_PROXY_OIDC_GROUPS_CLAIM: ${OIDC_GROUPS_CLAIM:-groups}
+      OAUTH2_PROXY_EMAIL_DOMAINS: "*" # the group decides, not the mail domain
+      OAUTH2_PROXY_COOKIE_SECRET: ${COOKIE_SECRET}
+      OAUTH2_PROXY_COOKIE_SECURE: "true"
+      OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
+      OAUTH2_PROXY_REVERSE_PROXY: "true"
+      OAUTH2_PROXY_SET_XAUTHREQUEST: "true" # /oauth2/auth answers with X-Auth-Request-Email
+      OAUTH2_PROXY_UPSTREAMS: static://202 # only used for auth checks, Caddy proxies the app
+      OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: "true"
+
+  lamamailer:
+    build: ../..
+    restart: unless-stopped
+    environment:
+      AUTH_HEADER: X-Forwarded-Email # set by Caddy from the proxy's answer
+    volumes:
+      - lamamailer-data:/data # holds the API key and SMTP password: back it up, keep it private
+
+volumes:
+  caddy-data:
+  caddy-config:
+  lamamailer-data:

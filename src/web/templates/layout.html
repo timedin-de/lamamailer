@@ -21,10 +21,16 @@
           <a href="/settings" class="{{#if nav.settings}}cur{{/if}}"
             >Einstellungen</a
           >
+          {{#if proxyUser}}
+          <span class="user" title="Angemeldet über den Anmelde-Proxy"
+            >{{proxyUser}}</span
+          >
+          {{else}}
           <a href="/account" class="{{#if nav.account}}cur{{/if}}">Konto</a>
           <form method="post" action="/logout">
             <button class="secondary small">Abmelden</button>
           </form>
+          {{/if}}
         </span>
       </nav>
     </header>

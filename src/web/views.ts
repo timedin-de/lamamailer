@@ -24,6 +24,7 @@ const templates = {
   layout: compile("layout"),
   setup: compile("setup"),
   login: compile("login"),
+  noProxyUser: compile("no-proxy-user"),
   dashboard: compile("dashboard"),
   settings: compile("settings"),
   forms: compile("forms"),
@@ -34,18 +35,29 @@ const templates = {
 type Nav = "dashboard" | "forms" | "template" | "settings" | "account" | "";
 type Page = Exclude<keyof typeof templates, "layout">;
 
-function render(
-  page: Page,
-  title: string,
-  data: object,
-  nav: Nav = "",
-): string {
-  return templates.layout({
-    title,
-    nav: nav ? { [nav]: true } : null,
-    body: templates[page](data),
-  });
+/** A rendered page body; `page()` wraps it in the layout once the viewer is known. */
+export interface View {
+  title: string;
+  nav: Nav;
+  body: string;
 }
+
+/** Who is looking: `proxyUser` is set when an auth proxy logged the user in (no own login, password or logout). */
+export interface Viewer {
+  proxyUser?: string;
+}
+
+function render(page: Page, title: string, data: object, nav: Nav = ""): View {
+  return { title, nav, body: templates[page](data) };
+}
+
+export const page = (view: View, viewer: Viewer = {}): string =>
+  templates.layout({
+    title: view.title,
+    nav: view.nav ? { [view.nav]: true } : null,
+    proxyUser: viewer.proxyUser,
+    body: view.body,
+  });
 
 interface Option {
   value: string;
@@ -87,11 +99,15 @@ export function ago(ms: number, now: number): string {
 
 // ---------- setup / login ----------
 
-export const setupPage = (error?: string): string =>
+export const setupPage = (error?: string): View =>
   render("setup", "Einrichtung", { error });
 
-export const loginPage = (error?: string): string =>
+export const loginPage = (error?: string): View =>
   render("login", "Anmelden", { error });
+
+/** Auth header mode, request without a user: it did not come through the auth proxy. */
+export const noProxyUserPage = (): View =>
+  render("noProxyUser", "Kein Zugriff", {});
 
 // ---------- dashboard ----------
 
@@ -218,7 +234,7 @@ const statusLinks = (
     cur: s === current,
   }));
 
-export function dashboardPage(v: DashboardView): string {
+export function dashboardPage(v: DashboardView): View {
   const total = Object.values(v.counts).reduce((a, b) => a + b, 0);
   return render(
     "dashboard",
@@ -310,7 +326,7 @@ const NOTICES: Record<string, string> = {
 export const noticeFor = (key: unknown): string | undefined =>
   typeof key === "string" ? NOTICES[key] : undefined;
 
-export function settingsPage(v: SettingsView): string {
+export function settingsPage(v: SettingsView): View {
   const { s } = v;
   return render(
     "settings",
@@ -354,7 +370,7 @@ export interface FormsView {
   error?: string;
 }
 
-export function formsPage(v: FormsView): string {
+export function formsPage(v: FormsView): View {
   const added = new Set(v.forms.map(({ form }) => form.pollId));
   const notAdded = (v.polls ?? []).filter((p) => !added.has(p.id));
   return render(
@@ -460,7 +476,7 @@ export const PLACEHOLDERS: { code: string; label: string }[] = [
 const templateLabel = (t: MailTemplate, defaultId: number) =>
   t.id === defaultId ? `${t.name} (Standard)` : t.name;
 
-export function templatePage(v: TemplateView): string {
+export function templatePage(v: TemplateView): View {
   return render(
     "template",
     "Mail-Texte",
@@ -483,5 +499,5 @@ export function templatePage(v: TemplateView): string {
 
 // ---------- account ----------
 
-export const accountPage = (notice?: string, error?: string): string =>
+export const accountPage = (notice?: string, error?: string): View =>
   render("account", "Konto", { notice, error }, "account");

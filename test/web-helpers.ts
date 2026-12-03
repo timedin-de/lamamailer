@@ -68,7 +68,7 @@ export interface Fakes {
 }
 
 export async function startApp(
-  opts: { clock?: { now: number }; setup?: boolean } = {},
+  opts: { clock?: { now: number }; setup?: boolean; authHeader?: string } = {},
 ) {
   const store = new Store(join(tempDir(), "t.db"));
   const settings = new Settings(store);
@@ -91,6 +91,7 @@ export async function startApp(
     store,
     settings,
     setupToken: SETUP_TOKEN,
+    authHeader: opts.authHeader,
     now: () => clock.now,
     failDelayMs: 0,
     createApi: (s) => {
@@ -107,7 +108,7 @@ export async function startApp(
   });
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const browser = new Browser(base);
-  if (opts.setup !== false)
+  if (opts.setup !== false && !opts.authHeader)
     await browser.post("/setup", {
       token: SETUP_TOKEN,
       password: PASSWORD,
@@ -142,8 +143,8 @@ export class Browser {
     }
     return new Page(res, await res.text());
   }
-  get(path: string) {
-    return this.#send(path, {});
+  get(path: string, headers: Record<string, string> = {}) {
+    return this.#send(path, { headers });
   }
   post(
     path: string,

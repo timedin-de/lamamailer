@@ -1,7 +1,5 @@
 {{#each this}} {{#if group}}
-<optgroup label="{{group}}">
-  {{> options options}}
-</optgroup>
+<optgroup label="{{group}}">{{> options options}}</optgroup>
 {{else if selected}}
 <option value="{{value}}" selected>{{label}}</option>
 {{else}}
