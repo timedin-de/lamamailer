@@ -198,6 +198,36 @@ test("key on the settings page -> poll list on the forms page -> adding forms lo
   );
 });
 
+test("forms: field pickers group the questions by page", async () => {
+  const t = await startApp();
+  await t.browser.post("/settings/lamapoll/key", { apiKey: "k" });
+  const input = (id: number, text: string, v: string, page: number) => ({
+    id,
+    type: "INPUT",
+    question: { de: text },
+    pagePosition: page,
+    position: 0,
+    groups: [{ inputType: "SINGLELINE", varnames: [v] }],
+  });
+  t.api.listQuestions = async () => [
+    input(1, "E-Mail", "V1", 0),
+    input(2, "Vorname", "V2", 0),
+    input(3, "Vorname", "V3", 2), // same text on another page: the group tells them apart
+  ];
+  await t.browser.post("/forms", { pollId: "42" });
+
+  const html = (await t.browser.get("/forms")).html.replace(/\s+/g, " ");
+  assert.match(
+    html,
+    /<select name="emailVar" required> <optgroup label="Seite 1"> <option value="V1" selected>E-Mail<\/option> <option value="V2">Vorname<\/option> <\/optgroup> <optgroup label="Seite 3"> <option value="V3">Vorname<\/option> <\/optgroup> <\/select>/,
+  );
+  // the "not used" choice stays outside the groups
+  assert.match(
+    html,
+    /<select name="lastNameVar"> <option value="" selected>— nicht verwenden —<\/option> <optgroup label="Seite 1">/,
+  );
+});
+
 test("forms: fields and mail template are saved together per form; unknown values are refused", async () => {
   const t = await startApp();
   await t.browser.post("/settings/lamapoll/key", { apiKey: "k" });

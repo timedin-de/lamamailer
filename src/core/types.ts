@@ -17,6 +17,8 @@ export interface LamaQuestion {
   type: "MATRIX" | "CHOICE" | "SCALE" | "INPUT" | "RANKING" | string;
   question?: Localized;
   groups?: LamaGroup[];
+  pagePosition?: number; // 0-based page of the poll; the API has no page names
+  position?: number; // order on its page
 }
 
 /** One poll as returned by GET /polls. Only the name is used (the API's "title" is the public title). */
@@ -47,4 +49,5 @@ export interface FieldChoice {
   label: string;
   questionId: number;
   likelyEmail: boolean;
+  page: number | null; // 1-based page number, null if unknown
 }

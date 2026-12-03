@@ -129,4 +129,40 @@ test("fieldChoices lists text inputs for the email/name pickers, likely e-mail f
   ); // INTEGER and CHOICE excluded
   assert.equal(choices[0].label, "E-Mail");
   assert.equal(choices[0].likelyEmail, true);
+  assert.equal(choices[0].page, null); // no page info in the question
+});
+
+test("fieldChoices orders by page (1-based), likely e-mail first within a page", () => {
+  const input = (
+    id: number,
+    text: string,
+    v: string,
+    pagePosition: number,
+    position: number,
+  ): LamaQuestion => ({
+    id,
+    type: "INPUT",
+    question: { de: text },
+    pagePosition,
+    position,
+    groups: [{ inputType: "SINGLELINE", varnames: [v] }],
+  });
+  const choices = fieldChoices(
+    [
+      input(1, "Vorname", "V9", 1, 0), // second page, listed first by the API
+      input(2, "Name", "V2", 0, 1),
+      input(3, "E-Mail", "V3", 0, 2),
+      input(4, "Vorname", "V1", 0, 0),
+    ],
+    "de",
+  );
+  assert.deepEqual(
+    choices.map((c) => [c.page, c.varname]),
+    [
+      [1, "V3"],
+      [1, "V1"],
+      [1, "V2"],
+      [2, "V9"],
+    ],
+  );
 });

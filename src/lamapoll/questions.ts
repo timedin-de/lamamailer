@@ -104,12 +104,16 @@ export function decodeRow(
   return { answers, fields };
 }
 
-/** Text inputs the admin can choose as "email" / "name" field. Likely e-mail fields come first. */
+/**
+ * Text inputs the admin can choose as "email" / "name" field, in page order (the pickers group them by page).
+ * Within a page, likely e-mail fields come first.
+ */
 export function fieldChoices(
   questions: LamaQuestion[],
   lang = "de",
 ): FieldChoice[] {
   const out: FieldChoice[] = [];
+  const pos = new Map<FieldChoice, number>(); // position on the page
   for (const q of questions) {
     if (q.type !== "INPUT") continue;
     const label = stripTags(pick(q.question, lang));
@@ -117,19 +121,27 @@ export function fieldChoices(
       if (g.inputType && g.inputType !== "SINGLELINE") continue;
       const varname = g.varnames?.[0];
       if (!varname) continue;
-      out.push({
+      const choice: FieldChoice = {
         varname,
         label,
         questionId: q.id,
         likelyEmail: /e-?mail|mail-?adresse/i.test(label),
-      });
+        page: Number.isInteger(q.pagePosition) ? q.pagePosition! + 1 : null,
+      };
+      out.push(choice);
+      pos.set(choice, q.position ?? 0);
     }
   }
-  // stable sort: likely e-mail fields first, everything else keeps the poll order
+  // stable sort: by page, likely e-mail fields first on it, then the order on the page / in the API answer
+  const page = (c: FieldChoice) => c.page ?? 0;
   return out
     .map((c, i) => ({ c, i }))
     .sort(
-      (a, b) => Number(b.c.likelyEmail) - Number(a.c.likelyEmail) || a.i - b.i,
+      (a, b) =>
+        page(a.c) - page(b.c) ||
+        Number(b.c.likelyEmail) - Number(a.c.likelyEmail) ||
+        pos.get(a.c)! - pos.get(b.c)! ||
+        a.i - b.i,
     )
     .map((x) => x.c);
 }
