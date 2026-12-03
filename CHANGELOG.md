@@ -5,6 +5,13 @@ All notable changes to lamamailer are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-03
+
+### Changed
+
+- The e-mail and name pickers on _Formulare_ group the questions by poll page ("Seite 1", "Seite 2", ...) in page
+  order. The same question text on different pages no longer needs the variable name to tell them apart.
+
 ## [1.2.0] - 2026-12-01
 
 ### Added

@@ -57,6 +57,11 @@ const opt = (value: string, label: string, selected: boolean): Option => ({
   label,
   selected,
 });
+/** An <optgroup> in the "options" partial. */
+interface OptGroup {
+  group: string;
+  options: Option[];
+}
 
 type Tone = "ok" | "warn" | "bad" | "info" | "";
 
@@ -367,22 +372,40 @@ export function formsPage(v: FormsView): string {
         ...notAdded.map((p) => opt(String(p.id), p.name ?? `#${p.id}`, false)),
       ],
       forms: v.forms.map(({ form: f, choices }) => {
-        // Questions by their text; the variable name only where two questions have the same text.
+        // Questions by their text, grouped by page (choices come in page order). The variable name only where
+        // two questions on the same page have the same text; on different pages the group tells them apart.
+        const textKey = (c: FieldChoice) => `${c.page ?? ""}\n${c.label}`;
         const seen = new Map<string, number>();
         for (const c of choices)
-          seen.set(c.label, (seen.get(c.label) ?? 0) + 1);
+          seen.set(textKey(c), (seen.get(textKey(c)) ?? 0) + 1);
         const label = (c: FieldChoice) =>
-          (seen.get(c.label) ?? 0) > 1 ? `${c.label} (${c.varname})` : c.label;
-        const fieldOptions = (current: string, required: boolean): Option[] => [
-          ...(required
+          (seen.get(textKey(c)) ?? 0) > 1
+            ? `${c.label} (${c.varname})`
+            : c.label;
+        const fieldOptions = (
+          current: string,
+          required: boolean,
+        ): (Option | OptGroup)[] => {
+          const out: (Option | OptGroup)[] = required
             ? current === ""
               ? [opt("", "— bitte wählen —", true)]
               : []
-            : [opt("", "— nicht verwenden —", current === "")]),
-          ...choices.map((c) =>
-            opt(c.varname, label(c), c.varname === current),
-          ),
-        ];
+            : [opt("", "— nicht verwenden —", current === "")];
+          let group: OptGroup | null = null;
+          for (const c of choices) {
+            const o = opt(c.varname, label(c), c.varname === current);
+            if (c.page === null) {
+              out.push(o);
+              group = null;
+            } else if (group?.group === `Seite ${c.page}`) {
+              group.options.push(o);
+            } else {
+              group = { group: `Seite ${c.page}`, options: [o] };
+              out.push(group);
+            }
+          }
+          return out;
+        };
         return {
           pollId: f.pollId,
           title: f.title,
