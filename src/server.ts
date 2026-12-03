@@ -1,5 +1,6 @@
 // Entry point: opens the database, starts poller + sender + admin web server, shuts down cleanly.
-// The only environment variables: HOST (default 127.0.0.1), PORT (default 3000), DATA_DIR (default ./data).
+// The only environment variables: HOST (default 127.0.0.1), PORT (default 3000), DATA_DIR (default ./data) and
+// AUTH_HEADER (optional: login by an auth proxy that sends the user name in this header).
 import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { Store } from "./core/store.ts";
@@ -12,6 +13,7 @@ import { createApp } from "./web/app.ts";
 const host = process.env.HOST ?? "127.0.0.1";
 const port = Number(process.env.PORT ?? 3000);
 const dataDir = process.env.DATA_DIR ?? "./data";
+const authHeader = process.env.AUTH_HEADER?.trim() || undefined;
 
 mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 const dbPath = join(dataDir, "mailer.db");
@@ -25,11 +27,15 @@ const sender = new Sender({
   settings,
   getMailer: () => createSmtpMailer(settings.get()),
 });
-const { app, setupToken } = createApp({ store, settings });
+const { app, setupToken } = createApp({ store, settings, authHeader });
 
 const server = app.listen(port, host, () => {
   console.log(`Anmelde-Mailer läuft auf http://${host}:${port}`);
-  if (store.getKv("admin_hash") === null) {
+  if (authHeader) {
+    console.log(
+      `Anmeldung über den Anmelde-Proxy (Header ${authHeader}). Die App darf nur über den Proxy erreichbar sein!`,
+    );
+  } else if (store.getKv("admin_hash") === null) {
     console.log(
       `\n  Erster Start! Öffnen Sie die Adresse oben und legen Sie das Admin-Passwort fest.\n  Setup-Code: ${setupToken}\n`,
     );

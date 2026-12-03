@@ -81,6 +81,15 @@ header .admin a {
   color: var(--muted);
   font-size: 0.95rem;
 }
+header .admin .user {
+  color: var(--muted);
+  font-size: 0.9rem;
+  margin-left: 0.5rem;
+  max-width: 16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 /* ---------- text ---------- */
 h1 {

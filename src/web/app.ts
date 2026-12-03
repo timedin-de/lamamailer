@@ -5,7 +5,6 @@ import express, {
   type Response,
 } from "express";
 import { fileURLToPath } from "node:url";
-import { hashPassword, newToken, safeEqual, verifyPassword } from "./auth.ts";
 import type {
   FormConfig,
   MailTemplate,
@@ -31,6 +30,7 @@ import { LamaPollClient } from "../lamapoll/client.ts";
 import { fieldChoices } from "../lamapoll/questions.ts";
 import { createSmtpMailer, type SmtpMailer } from "../mail/mailer.ts";
 import { renderMail, SAMPLE_CONTEXT } from "../mail/template.ts";
+import { hashPassword, newToken, safeEqual, verifyPassword } from "./auth.ts";
 import * as v from "./views.ts";
 
 export interface ApiClient {
@@ -42,6 +42,8 @@ export interface AppDeps {
   store: Store;
   settings: Settings;
   setupToken?: string; // required on first start to set the admin password; printed to the server log
+  /** Login by an auth proxy: the header that carries the user name. Replaces setup, password and sessions. */
+  authHeader?: string;
   now?: () => number;
   failDelayMs?: number; // pause after a wrong password
   createApi?: (s: { baseUrl: string; apiKey: string }) => ApiClient;
@@ -72,6 +74,9 @@ export function createApp(deps: AppDeps) {
   const { store, settings } = deps;
   const now = deps.now ?? Date.now;
   const setupToken = deps.setupToken ?? newToken(8);
+  const authHeader = deps.authHeader?.trim() || undefined;
+  if (authHeader && !/^[A-Za-z0-9-]+$/.test(authHeader))
+    throw new Error(`AUTH_HEADER ist kein gültiger Header-Name: ${authHeader}`);
   const failDelayMs = deps.failDelayMs ?? 1000;
   const createApi =
     deps.createApi ??
@@ -92,8 +97,11 @@ export function createApp(deps: AppDeps) {
     (_req: Request, res: Response) => void res.status(404).send("Not found"),
   );
 
-  const html = (res: Response, status: number, body: string) =>
-    res.status(status).type("html").send(body);
+  const html = (res: Response, status: number, view: v.View) =>
+    res
+      .status(status)
+      .type("html")
+      .send(v.page(view, { proxyUser: res.locals.proxyUser }));
 
   // ---------- security: same-site only, session cookie ----------
 
@@ -146,61 +154,88 @@ export function createApp(deps: AppDeps) {
     res.redirect(303, "/login");
   };
 
-  // Until an admin password exists, only /setup is reachable; afterwards /setup is gone.
-  app.use((req, res, next) => {
-    if (!hasAdmin())
-      return req.path === "/setup" ? next() : void res.redirect(303, "/setup");
-    if (req.path === "/setup") return void res.status(404).send("Not found");
-    next();
-  });
+  if (authHeader) proxyLogin(authHeader);
+  else passwordLogin();
+
+  // ---------- login by an auth proxy ----------
+
+  // The proxy has logged the user in and passes the name in `header`. There is no setup, password, session or
+  // logout here. Safe only if the app cannot be reached except through that proxy (HOST, firewall).
+  function proxyLogin(header: string): void {
+    app.use((req, res, next) => {
+      const user = (req.get(header) ?? "").trim();
+      if (!user) return void html(res, 401, v.noProxyUserPage());
+      res.locals.proxyUser = user;
+      next();
+    });
+    app.use(
+      ["/setup", "/login", "/logout", "/account"],
+      (_req: Request, res: Response) => void res.status(404).send("Not found"),
+    );
+  }
 
   // ---------- setup / login / logout ----------
 
-  app.get("/setup", (_req, res) => html(res, 200, v.setupPage()));
+  function passwordLogin(): void {
+    // Until an admin password exists, only /setup is reachable; afterwards /setup is gone.
+    app.use((req, res, next) => {
+      if (!hasAdmin())
+        return req.path === "/setup"
+          ? next()
+          : void res.redirect(303, "/setup");
+      if (req.path === "/setup") return void res.status(404).send("Not found");
+      next();
+    });
 
-  app.post("/setup", (req, res) => {
-    if (!safeEqual(text(req, "token"), setupToken))
-      return html(res, 403, v.setupPage("Falscher Setup-Code."));
-    const pw = String(req.body?.password ?? "");
-    if (pw.length < 8)
-      return html(
-        res,
-        422,
-        v.setupPage("Das Passwort braucht mindestens 8 Zeichen."),
-      );
-    if (pw !== String(req.body?.password2 ?? ""))
-      return html(
-        res,
-        422,
-        v.setupPage("Die Passwörter stimmen nicht überein."),
-      );
-    store.setKv(ADMIN_KEY, hashPassword(pw));
-    startSession(req, res);
-    res.redirect(303, "/");
-  });
+    app.get("/setup", (_req, res) => html(res, 200, v.setupPage()));
 
-  app.get("/login", (_req, res) => html(res, 200, v.loginPage()));
+    app.post("/setup", (req, res) => {
+      if (!safeEqual(text(req, "token"), setupToken))
+        return html(res, 403, v.setupPage("Falscher Setup-Code."));
+      const pw = String(req.body?.password ?? "");
+      if (pw.length < 8)
+        return html(
+          res,
+          422,
+          v.setupPage("Das Passwort braucht mindestens 8 Zeichen."),
+        );
+      if (pw !== String(req.body?.password2 ?? ""))
+        return html(
+          res,
+          422,
+          v.setupPage("Die Passwörter stimmen nicht überein."),
+        );
+      store.setKv(ADMIN_KEY, hashPassword(pw));
+      startSession(req, res);
+      res.redirect(303, "/");
+    });
 
-  app.post("/login", async (req, res) => {
-    if (
-      !verifyPassword(String(req.body?.password ?? ""), store.getKv(ADMIN_KEY)!)
-    ) {
-      await sleep(failDelayMs); // slows down guessing
-      return html(res, 401, v.loginPage("Falsches Passwort"));
-    }
-    startSession(req, res);
-    res.redirect(303, "/");
-  });
+    app.get("/login", (_req, res) => html(res, 200, v.loginPage()));
 
-  app.post("/logout", (req, res) => {
-    const token = cookieOf(req);
-    if (token) store.deleteSession(token);
-    res.clearCookie(COOKIE, { path: "/" });
-    res.redirect(303, "/login");
-  });
+    app.post("/login", async (req, res) => {
+      if (
+        !verifyPassword(
+          String(req.body?.password ?? ""),
+          store.getKv(ADMIN_KEY)!,
+        )
+      ) {
+        await sleep(failDelayMs); // slows down guessing
+        return html(res, 401, v.loginPage("Falsches Passwort"));
+      }
+      startSession(req, res);
+      res.redirect(303, "/");
+    });
 
-  // Everything below needs a session.
-  app.use(auth);
+    app.post("/logout", (req, res) => {
+      const token = cookieOf(req);
+      if (token) store.deleteSession(token);
+      res.clearCookie(COOKIE, { path: "/" });
+      res.redirect(303, "/login");
+    });
+
+    // Everything below needs a session.
+    app.use(auth);
+  }
 
   // ---------- dashboard ----------
 

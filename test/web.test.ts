@@ -121,6 +121,63 @@ test("cross-site POSTs are refused", async () => {
   assert.equal(t.settings.form(42)!.enabled, false);
 });
 
+// ---------- login by an auth proxy (AUTH_HEADER) ----------
+
+const PROXY = { "x-forwarded-user": "anna@example.org" };
+
+test("auth header mode: the proxy's user header replaces setup, login and password", async () => {
+  const t = await startApp({ authHeader: "X-Forwarded-User" });
+
+  // No header (request bypassed the proxy) or an empty one: refused, no way to log in here.
+  const noUser: Record<string, string>[] = [{}, { "x-forwarded-user": "  " }];
+  for (const headers of noUser) {
+    const page = await t.browser.get("/", headers);
+    assert.equal(page.status, 401);
+    assert.match(page.html, /Anmelde-Proxy/);
+  }
+  assert.equal((await t.browser.post("/login", { password: "x" })).status, 401);
+
+  // With the header: straight in, no setup code, no admin password, no session cookie.
+  const home = await t.browser.get("/", PROXY);
+  assert.equal(home.status, 200);
+  assert.equal(home.setCookie, "");
+  assert.equal(t.store.getKv("admin_hash"), null);
+  assert.match(home.html, /anna@example\.org/);
+  assert.doesNotMatch(home.html, /action="\/logout"/);
+  assert.doesNotMatch(home.html, /href="\/account"/);
+  for (const path of ["/setup", "/login", "/account"])
+    assert.equal((await t.browser.get(path, PROXY)).status, 404);
+
+  // Changes work, and the same-site check still applies.
+  configure(t);
+  assert.equal(
+    (await t.browser.post("/forms/42/activate", {}, PROXY)).status,
+    303,
+  );
+  assert.equal(
+    (
+      await t.browser.post(
+        "/forms/42/pause",
+        {},
+        { ...PROXY, origin: "https://evil.example" },
+      )
+    ).status,
+    403,
+  );
+});
+
+test("auth header mode: the user name is escaped", async () => {
+  const t = await startApp({ authHeader: "X-Forwarded-User" });
+  const page = await t.browser.get("/", { "x-forwarded-user": "<b>x</b>" });
+  assert.equal(page.status, 200);
+  assert.match(page.html, /&lt;b&gt;x&lt;\/b&gt;/);
+});
+
+test("without auth header mode the header is ignored", async () => {
+  const t = await startApp();
+  assert.equal((await new Browser(t.base).get("/", PROXY)).location, "/login");
+});
+
 // ---------- guided LamaPoll setup: key -> poll -> email field ----------
 
 test("settings: an invalid API key is rejected and not saved", async () => {

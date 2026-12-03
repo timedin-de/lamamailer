@@ -1,0 +1,23 @@
+# HTTPS for MAILER_HOST (see .env). Point its DNS record to this server.
+{$MAILER_HOST} {
+	# oauth2-proxy's own pages: sign in, callback, sign out (/oauth2/sign_out).
+	handle /oauth2/* {
+		reverse_proxy oauth2-proxy:4180
+	}
+
+	handle {
+		# Every request is checked by oauth2-proxy first.
+		forward_auth oauth2-proxy:4180 {
+			uri /oauth2/auth
+			# Overwrites (or removes) any X-Forwarded-Email the browser sent itself.
+			copy_headers X-Auth-Request-Email>X-Forwarded-Email
+
+			# Not logged in: start the login. (403 = logged in but not in the group: shown as is.)
+			@unauthenticated status 401
+			handle_response @unauthenticated {
+				redir * /oauth2/start?rd={scheme}://{host}{uri}
+			}
+		}
+		reverse_proxy lamamailer:3000
+	}
+}
