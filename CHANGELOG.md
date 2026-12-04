@@ -5,6 +5,23 @@ All notable changes to lamamailer are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-04
+
+### Added
+
+- With SSO, `AUTH_LOGOUT_URL` (e.g. `/oauth2/sign_out`) shows an _Abmelden_ link in the menu. The `deploy/sso/`
+  example sets it.
+
+### Fixed
+
+- _Formulare_: a saved e-mail or name field that is no longer in the poll no longer silently turns into the first
+  question on the next save. The picker shows "bitte neu wählen" (e-mail) or "nicht verwenden" (names) with the old
+  field, also after _Fragen aus LamaPoll neu laden_ removed it, until the fields are saved.
+- `AUTH_HEADER` accepts every valid header name, e.g. with `_`.
+- `deploy/sso/`: after login, users land on the full address they opened (the query is no longer cut at `&`, and
+  an `rd` in it no longer wins). The example requests the `groups` scope, so providers that only send groups on
+  request no longer refuse everyone. The proxy cookie is `SameSite=Lax`.
+
 ## [1.4.0] - 2026-12-03
 
 ### Added

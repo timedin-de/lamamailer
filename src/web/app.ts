@@ -44,6 +44,8 @@ export interface AppDeps {
   setupToken?: string; // required on first start to set the admin password; printed to the server log
   /** Login by an auth proxy: the header that carries the user name. Replaces setup, password and sessions. */
   authHeader?: string;
+  /** With `authHeader`: where "Abmelden" leads (the proxy's sign-out URL). No link without it. */
+  authLogoutUrl?: string;
   now?: () => number;
   failDelayMs?: number; // pause after a wrong password
   createApi?: (s: { baseUrl: string; apiKey: string }) => ApiClient;
@@ -75,7 +77,9 @@ export function createApp(deps: AppDeps) {
   const now = deps.now ?? Date.now;
   const setupToken = deps.setupToken ?? newToken(8);
   const authHeader = deps.authHeader?.trim() || undefined;
-  if (authHeader && !/^[A-Za-z0-9-]+$/.test(authHeader))
+  const authLogoutUrl = deps.authLogoutUrl?.trim() || undefined;
+  // RFC 9110 token characters
+  if (authHeader && !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(authHeader))
     throw new Error(`AUTH_HEADER ist kein gültiger Header-Name: ${authHeader}`);
   const failDelayMs = deps.failDelayMs ?? 1000;
   const createApi =
@@ -101,7 +105,12 @@ export function createApp(deps: AppDeps) {
     res
       .status(status)
       .type("html")
-      .send(v.page(view, { proxyUser: res.locals.proxyUser }));
+      .send(
+        v.page(view, {
+          proxyUser: res.locals.proxyUser,
+          logoutUrl: res.locals.proxyUser ? authLogoutUrl : undefined,
+        }),
+      );
 
   // ---------- security: same-site only, session cookie ----------
 
@@ -536,6 +545,7 @@ export function createApp(deps: AppDeps) {
       emailVar,
       firstNameVar,
       lastNameVar,
+      formerVars: {}, // chosen anew
       templateId: template?.id ?? null,
     });
     res.redirect(303, `/forms?msg=formSaved#form-${f.pollId}`);
@@ -551,12 +561,15 @@ export function createApp(deps: AppDeps) {
       // Removed (and maybe re-added), started or paused meanwhile: the answer belongs to an old form.
       if (!settings.isCurrent(old)) return void res.redirect(303, "/forms");
       const f = settings.form(id)!; // fields may have changed meanwhile
-      settings.updateForm(id, {
-        questions,
-        ...(valid.has(f.emailVar) ? {} : { emailVar: "" }),
-        ...(valid.has(f.firstNameVar) ? {} : { firstNameVar: "" }),
-        ...(valid.has(f.lastNameVar) ? {} : { lastNameVar: "" }),
-      });
+      // A field the poll no longer has is cleared (so the form counts as unconfigured), but remembered for display.
+      const cleared: Partial<FormConfig> = {};
+      const formerVars = { ...f.formerVars };
+      for (const k of ["emailVar", "firstNameVar", "lastNameVar"] as const)
+        if (f[k] && !valid.has(f[k])) {
+          cleared[k] = "";
+          formerVars[k] = f[k];
+        }
+      settings.updateForm(id, { questions, ...cleared, formerVars });
     } catch (e) {
       return renderForms(res, 502, { error: errorMessage(e) });
     }

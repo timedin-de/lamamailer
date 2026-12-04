@@ -1,19 +1,21 @@
 // Entry point: opens the database, starts poller + sender + admin web server, shuts down cleanly.
 // The only environment variables: HOST (default 127.0.0.1), PORT (default 3000), DATA_DIR (default ./data) and
-// AUTH_HEADER (optional: login by an auth proxy that sends the user name in this header).
+// AUTH_HEADER (optional: login by an auth proxy that sends the user name in this header) with AUTH_LOGOUT_URL
+// (optional: the proxy's sign-out URL for "Abmelden").
 import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { Store } from "./core/store.ts";
 import { Settings } from "./core/settings.ts";
+import { Store } from "./core/store.ts";
 import { Poller } from "./lamapoll/poller.ts";
-import { Sender } from "./mail/sender.ts";
 import { createSmtpMailer } from "./mail/mailer.ts";
+import { Sender } from "./mail/sender.ts";
 import { createApp } from "./web/app.ts";
 
 const host = process.env.HOST ?? "127.0.0.1";
 const port = Number(process.env.PORT ?? 3000);
 const dataDir = process.env.DATA_DIR ?? "./data";
 const authHeader = process.env.AUTH_HEADER?.trim() || undefined;
+const authLogoutUrl = process.env.AUTH_LOGOUT_URL?.trim() || undefined;
 
 mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 const dbPath = join(dataDir, "mailer.db");
@@ -27,7 +29,12 @@ const sender = new Sender({
   settings,
   getMailer: () => createSmtpMailer(settings.get()),
 });
-const { app, setupToken } = createApp({ store, settings, authHeader });
+const { app, setupToken } = createApp({
+  store,
+  settings,
+  authHeader,
+  authLogoutUrl,
+});
 
 const server = app.listen(port, host, () => {
   console.log(`Anmelde-Mailer läuft auf http://${host}:${port}`);
