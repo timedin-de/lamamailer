@@ -25,7 +25,9 @@
           <span class="user" title="Angemeldet über den Anmelde-Proxy"
             >{{proxyUser}}</span
           >
-          {{else}}
+          {{#if logoutUrl}}
+          <a href="{{logoutUrl}}" class="button secondary small">Abmelden</a>
+          {{/if}} {{else}}
           <a href="/account" class="{{#if nav.account}}cur{{/if}}">Konto</a>
           <form method="post" action="/logout">
             <button class="secondary small">Abmelden</button>

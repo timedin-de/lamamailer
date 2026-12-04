@@ -13,9 +13,14 @@
 			copy_headers X-Auth-Request-Email>X-Forwarded-Email
 
 			# Not logged in: start the login. (403 = logged in but not in the group: shown as is.)
+			# The return address goes in a header: {uri} is not URL-encoded, so in ?rd= the query would be cut
+			# at its first "&". The trailing "?" drops the query, else a "rd" in it would win over the header.
 			@unauthenticated status 401
 			handle_response @unauthenticated {
-				redir * /oauth2/start?rd={scheme}://{host}{uri}
+				rewrite * /oauth2/start?
+				reverse_proxy oauth2-proxy:4180 {
+					header_up X-Auth-Request-Redirect {http.request.orig_uri}
+				}
 			}
 		}
 		reverse_proxy lamamailer:3000

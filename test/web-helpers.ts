@@ -68,7 +68,12 @@ export interface Fakes {
 }
 
 export async function startApp(
-  opts: { clock?: { now: number }; setup?: boolean; authHeader?: string } = {},
+  opts: {
+    clock?: { now: number };
+    setup?: boolean;
+    authHeader?: string;
+    authLogoutUrl?: string;
+  } = {},
 ) {
   const store = new Store(join(tempDir(), "t.db"));
   const settings = new Settings(store);
@@ -92,6 +97,7 @@ export async function startApp(
     settings,
     setupToken: SETUP_TOKEN,
     authHeader: opts.authHeader,
+    authLogoutUrl: opts.authLogoutUrl,
     now: () => clock.now,
     failDelayMs: 0,
     createApi: (s) => {

@@ -45,6 +45,7 @@ export interface View {
 /** Who is looking: `proxyUser` is set when an auth proxy logged the user in (no own login, password or logout). */
 export interface Viewer {
   proxyUser?: string;
+  logoutUrl?: string; // the proxy's sign-out URL, if configured
 }
 
 function render(page: Page, title: string, data: object, nav: Nav = ""): View {
@@ -56,6 +57,7 @@ export const page = (view: View, viewer: Viewer = {}): string =>
     title: view.title,
     nav: view.nav ? { [view.nav]: true } : null,
     proxyUser: viewer.proxyUser,
+    logoutUrl: viewer.logoutUrl,
     body: view.body,
   });
 
@@ -400,13 +402,28 @@ export function formsPage(v: FormsView): View {
             : c.label;
         const fieldOptions = (
           current: string,
+          former: string | undefined,
           required: boolean,
         ): (Option | OptGroup)[] => {
+          // A saved field that is no longer a choice must not silently become the first option (the browser's
+          // pick when nothing is selected): select the empty option and name the old field. That field is either
+          // still saved or was cleared by a question reload (`former`, for display only).
+          const old = current || former || "";
+          const gone =
+            old !== "" && !choices.some((c) => c.varname === old)
+              ? ` (bisher ${old}, nicht mehr in der Umfrage)`
+              : "";
           const out: (Option | OptGroup)[] = required
-            ? current === ""
-              ? [opt("", "— bitte wählen —", true)]
+            ? current === "" || gone
+              ? [opt("", `— bitte ${gone ? "neu " : ""}wählen${gone} —`, true)]
               : []
-            : [opt("", "— nicht verwenden —", current === "")];
+            : [
+                opt(
+                  "",
+                  `— nicht verwenden${gone} —`,
+                  current === "" || gone !== "",
+                ),
+              ];
           let group: OptGroup | null = null;
           for (const c of choices) {
             const o = opt(c.varname, label(c), c.varname === current);
@@ -427,9 +444,17 @@ export function formsPage(v: FormsView): View {
           title: f.title,
           enabled: f.enabled,
           needsEmail: f.emailVar === "",
-          emailOptions: fieldOptions(f.emailVar, true),
-          firstNameOptions: fieldOptions(f.firstNameVar, false),
-          lastNameOptions: fieldOptions(f.lastNameVar, false),
+          emailOptions: fieldOptions(f.emailVar, f.formerVars?.emailVar, true),
+          firstNameOptions: fieldOptions(
+            f.firstNameVar,
+            f.formerVars?.firstNameVar,
+            false,
+          ),
+          lastNameOptions: fieldOptions(
+            f.lastNameVar,
+            f.formerVars?.lastNameVar,
+            false,
+          ),
           noChoices: choices.length === 0,
           templateOptions: [
             opt(

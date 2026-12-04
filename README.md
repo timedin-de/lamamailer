@@ -32,7 +32,7 @@ Updating from 1.1: the configured poll becomes the first form with its signups, 
 the default template.
 
 The only environment variables are `HOST` (default `127.0.0.1`), `PORT` (default `3000`), `DATA_DIR` (default `./data`)
-and the optional `AUTH_HEADER` (see [Login via SSO](#login-via-sso-auth-proxy)).
+and the optional `AUTH_HEADER` and `AUTH_LOGOUT_URL` (see [Login via SSO](#login-via-sso-auth-proxy)).
 The SQLite file in `DATA_DIR` holds the API key and SMTP password (file mode 600, directory mode 700): back it up nightly, keep it private.
 
 ## Production (Linux VPS)
@@ -67,8 +67,9 @@ more for deliverability than anything in this code.
 lamamailer has a single shared admin password. To log in with personal accounts instead (any OpenID Connect
 provider), put an auth proxy such as [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/) in front and set
 `AUTH_HEADER` to the header that carries the user name, e.g. `AUTH_HEADER=X-Forwarded-Email`. Then there is no setup
-code, password, _Konto_ page or logout in the app; the user name is shown in the menu. A request without the header
-gets "Kein Zugriff".
+code, password or _Konto_ page in the app; the user name is shown in the menu. A request without the header
+gets "Kein Zugriff". Set `AUTH_LOGOUT_URL` to the proxy's sign-out URL (oauth2-proxy: `/oauth2/sign_out`) to get an
+_Abmelden_ link in the menu.
 
 **Who may log in is decided by the proxy, not by lamamailer**: everyone who gets through is an admin (all forms and
 settings are shared). For example:
@@ -76,7 +77,8 @@ settings are shared). For example:
 1. Register a confidential OpenID Connect client `lamamailer` at your identity provider with the redirect URI
    `https://mailer.example.org/oauth2/callback`.
 2. Put the people who should use the app into a group (e.g. `lamamailer-admins`) and have the provider include the
-   user's groups in the ID token (claim `groups` by default).
+   user's groups in the ID token (claim `groups` by default). The example requests the `groups` scope, which most
+   providers need for that (`OIDC_SCOPE` in `.env` changes it).
 3. Use the ready-made example in [`deploy/sso/`](deploy/sso/): Caddy for HTTPS, oauth2-proxy that only lets members
    of `OIDC_ALLOWED_GROUP` through and lamamailer with `AUTH_HEADER=X-Forwarded-Email`, which publishes no port.
 
@@ -88,7 +90,8 @@ settings are shared). For example:
 
    Caddy asks oauth2-proxy about every request (`forward_auth`) and copies the user's e-mail into `X-Forwarded-Email`.
    That also overwrites a header the browser sent itself. Not logged in: redirect to the provider's login. Logged in
-   but not in the group: 403 from the proxy. Sign out at `/oauth2/sign_out`.
+   but not in the group: 403 from the proxy. _Abmelden_ in the menu leads to `/oauth2/sign_out`. The proxy's cookie
+   is `SameSite=Lax`, which backs up the app's same-site check.
 
 **Important:** the app trusts the header blindly. It must be reachable only through the proxy: keep `HOST=127.0.0.1`
 (or publish the Docker port only on `127.0.0.1`), and make the proxy always set or remove the header.

@@ -173,6 +173,33 @@ test("auth header mode: the user name is escaped", async () => {
   assert.match(page.html, /&lt;b&gt;x&lt;\/b&gt;/);
 });
 
+test("auth header mode: any valid header name is accepted, others refused", async () => {
+  const t = await startApp({ authHeader: "X_Remote_User" });
+  assert.equal(
+    (await t.browser.get("/", { x_remote_user: "anna" })).status,
+    200,
+  );
+  for (const bad of ["X Remote", "X:User", "Ä-User"])
+    await assert.rejects(
+      startApp({ authHeader: bad }),
+      /kein gültiger Header-Name/,
+    );
+});
+
+test("auth header mode: a sign-out link is shown only when a logout URL is set", async () => {
+  const without = await startApp({ authHeader: "X-Forwarded-User" });
+  assert.doesNotMatch((await without.browser.get("/", PROXY)).html, /Abmelden/);
+
+  const t = await startApp({
+    authHeader: "X-Forwarded-User",
+    authLogoutUrl: "/oauth2/sign_out",
+  });
+  assert.match(
+    (await t.browser.get("/", PROXY)).html,
+    /<a href="\/oauth2\/sign_out"[^>]*>Abmelden<\/a>/,
+  );
+});
+
 test("without auth header mode the header is ignored", async () => {
   const t = await startApp();
   assert.equal((await new Browser(t.base).get("/", PROXY)).location, "/login");
@@ -285,6 +312,30 @@ test("forms: field pickers group the questions by page", async () => {
   );
 });
 
+test("forms: a saved field that is no longer a choice is not silently replaced by the first one", async () => {
+  const t = await startApp();
+  await t.browser.post("/settings/lamapoll/key", { apiKey: "k" });
+  await t.browser.post("/forms", { pollId: "42" });
+  t.settings.updateForm(42, {
+    emailVar: "V99",
+    firstNameVar: "",
+    lastNameVar: "V98",
+  });
+
+  const html = (await t.browser.get("/forms")).html.replace(/\s+/g, " ");
+  // E-mail: an empty, selected placeholder that names the old field, so the required select makes the admin choose
+  assert.match(
+    html,
+    /<select name="emailVar" required> <option value="" selected>— bitte neu wählen \(bisher V99, nicht mehr in der Umfrage\) —<\/option>/,
+  );
+  // Name: "not used" is selected and says why
+  assert.match(
+    html,
+    /<select name="lastNameVar"> <option value="" selected>— nicht verwenden \(bisher V98, nicht mehr in der Umfrage\) —<\/option>/,
+  );
+  assert.doesNotMatch(html, /<option value="V\d+" selected>/);
+});
+
 test("forms: fields and mail template are saved together per form; unknown values are refused", async () => {
   const t = await startApp();
   await t.browser.post("/settings/lamapoll/key", { apiKey: "k" });
@@ -347,6 +398,40 @@ test("forms: reloading questions refreshes one form's cache", async () => {
   assert.equal((await t.browser.post("/forms/42/refresh")).status, 303);
   const f = t.settings.form(42)!;
   assert.deepEqual([f.questions, f.emailVar], [newQuestions, "V99"]);
+});
+
+test("forms: a reload clears fields the poll no longer has, but still names them until saved", async () => {
+  const t = await startApp();
+  await t.browser.post("/settings/lamapoll/key", { apiKey: "k" });
+  await t.browser.post("/forms", { pollId: "42" });
+  t.settings.updateForm(42, { emailVar: "V76", lastNameVar: "V3" });
+  t.api.listQuestions = async () => QUESTIONS.slice(0, 1); // only V2 is left
+
+  assert.equal((await t.browser.post("/forms/42/refresh")).status, 303);
+  const f = t.settings.form(42)!;
+  // Cleared, so the form counts as unconfigured and cannot be started
+  assert.deepEqual([f.emailVar, f.lastNameVar], ["", ""]);
+  assert.deepEqual(t.settings.formMissing(f), ["E-Mail-Feld"]);
+  const html = (await t.browser.get("/forms")).html.replace(/\s+/g, " ");
+  assert.match(
+    html,
+    /<select name="emailVar" required> <option value="" selected>— bitte neu wählen \(bisher V76, nicht mehr in der Umfrage\) —<\/option>/,
+  );
+  assert.match(
+    html,
+    /<select name="lastNameVar"> <option value="" selected>— nicht verwenden \(bisher V3, nicht mehr in der Umfrage\) —<\/option>/,
+  );
+
+  // A second reload keeps the hint; saving the fields drops it.
+  assert.equal((await t.browser.post("/forms/42/refresh")).status, 303);
+  assert.match((await t.browser.get("/forms")).html, /bisher V76/);
+  await t.browser.post("/forms/42", {
+    emailVar: "V2",
+    firstNameVar: "",
+    lastNameVar: "",
+    templateId: "",
+  });
+  assert.doesNotMatch((await t.browser.get("/forms")).html, /bisher/);
 });
 
 test("forms: every select is tied to its label (nested in it)", async () => {

@@ -8,7 +8,8 @@ Guidance for AI coding agents (and humans) working in this repo.
 several forms (polls): it polls `GET /polls/{id}/legacyResults` per form, queues submissions in SQLite and sends over
 SMTP. All configuration happens in the admin UI: global settings (API key, technical options, SMTP, rules) on
 "Einstellungen", forms (poll, e-mail field, which mail template) on "Formulare", mail templates on "Mail-Texte". Env vars are only
-HOST, PORT, DATA_DIR and the optional AUTH_HEADER (login by an auth proxy instead of the admin password).
+HOST, PORT, DATA_DIR and the optional AUTH_HEADER (login by an auth proxy instead of the admin password) with
+AUTH_LOGOUT_URL (the proxy's sign-out link).
 
 ## Workflow rules (mandatory)
 
@@ -76,8 +77,8 @@ test/                      node:test; fakes via small interfaces (ResultsSource,
 - SQL placeholders are plain `?` only: Node 24.0 does not bind positional arguments to numbered ones (`?1`). There is no "switch poll" any more: remove one form, add another.
 - The per-address cap counts mails over all forms. The sender only claims rows of started forms.
 - `dateFrom` is date-only by default; overlap is one day, dedup by `vID` makes it harmless.
-- With `AUTH_HEADER` set, the header's user is logged in: no setup, password, sessions, `/account` or logout, and a
-  request without it gets 401 (fail closed). Who may enter is the proxy's job; there are no roles in the app.
+- With `AUTH_HEADER` set, the header's user is logged in: no setup, password, sessions, `/account` or `/logout`
+  (only a link to `AUTH_LOGOUT_URL`, if set), and a request without it gets 401 (fail closed). Who may enter is the proxy's job; there are no roles in the app.
 - Secrets (API key, SMTP password) are never rendered back into HTML; empty password field = keep the saved one.
 - Template values are HTML-escaped; the subject is forced to one line (no header injection).
 - Admin UI templates output values with `{{x}}` (escaped). Triple braces `{{{x}}}` only for the page body in

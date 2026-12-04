@@ -18,6 +18,10 @@ export interface FormConfig {
   emailVar: string; // variable holding the e-mail address, e.g. "V76"
   firstNameVar: string;
   lastNameVar: string;
+  // Fields a question reload cleared because the poll no longer has them: shown as "bisher" until saved.
+  formerVars?: Partial<
+    Record<"emailVar" | "firstNameVar" | "lastNameVar", string>
+  >;
   questions: LamaQuestion[]; // cached question definitions of this poll
   templateId: number | null; // null: whatever the default template is (see mailTemplateOf)
   enabled: boolean;
