@@ -4,11 +4,13 @@ import { mailTemplateOf, type Settings } from "../core/settings.ts";
 import type { Mailer } from "./mailer.ts";
 import { renderMail, type MailContext } from "./template.ts";
 import { errorMessage, sleep } from "../core/util.ts";
+import { NOTIFY_AFTER_FAILURES, type Notify } from "./notifier.ts";
 
 export interface SenderDeps {
   store: Store;
   settings: Settings;
   getMailer: () => Mailer; // resolved per mail, so SMTP changes in the UI apply immediately
+  notify?: Notify; // tells the admin when a mail keeps failing
   now?: () => number;
 }
 
@@ -36,7 +38,7 @@ export class Sender {
   #failStreak = 0;
   #pausedUntil = 0;
   constructor(deps: SenderDeps) {
-    this.#d = { now: Date.now, ...deps };
+    this.#d = { now: Date.now, notify: () => {}, ...deps };
   }
 
   /** Sends until the signal is aborted. Waits 1/ratePerSec between mails, 1s when idle. */
@@ -99,6 +101,23 @@ export class Sender {
         store.markFinal(row.id, "failed", message);
       else store.markRetry(row.id, failedAt + backoffMs(row.attempts), message);
       this.#pausedUntil = failedAt + backoffMs(++this.#failStreak);
+      // Once per mail: at its second failed try (or its last, if it has only one).
+      if (row.attempts === Math.min(NOTIFY_AFTER_FAILURES, s.maxAttempts)) {
+        const final = row.attempts >= s.maxAttempts;
+        this.#d.notify({
+          key: "mail",
+          subject: `Bestätigungsmail konnte nicht gesendet werden`,
+          text: [
+            `Die Bestätigungsmail an ${row.email} (Formular „${form.title}“) ist ${row.attempts} von ${s.maxAttempts} Mal fehlgeschlagen.`,
+            `Fehler: ${message}`,
+            final
+              ? "Es gibt keine weiteren Versuche; die Mail steht auf „fehlgeschlagen“."
+              : "Der Versand wird automatisch weiter versucht.",
+            "",
+            "Weitere Fehler beim Versand werden höchstens einmal pro Stunde gemeldet. Details stehen in der Übersicht von lamamailer.",
+          ].join("\n"),
+        });
+      }
       return true;
     }
     this.#failStreak = 0;

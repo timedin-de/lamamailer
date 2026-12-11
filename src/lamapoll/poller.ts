@@ -6,6 +6,7 @@ import { LamaPollClient } from "./client.ts";
 import { buildQuestionMap, decodeAnswer, decodeRow } from "./questions.ts";
 import type { CsvRow } from "../core/types.ts";
 import { errorMessage, sleep } from "../core/util.ts";
+import { NOTIFY_AFTER_FAILURES, type Notify } from "../mail/notifier.ts";
 
 export interface ResultsSource {
   legacyResults(pollId: number, opts: ResultsOptions): Promise<CsvRow[]>;
@@ -15,6 +16,7 @@ export interface PollerDeps {
   store: Store;
   settings: Settings;
   createSource?: (s: SettingsData) => ResultsSource;
+  notify?: Notify; // tells the admin when a form keeps failing
   now?: () => number;
 }
 
@@ -53,6 +55,7 @@ export class Poller {
   constructor(deps: PollerDeps) {
     this.#d = {
       now: Date.now,
+      notify: () => {},
       createSource: (s) =>
         new LamaPollClient({ baseUrl: s.baseUrl, apiKey: s.apiKey }),
       ...deps,
@@ -128,6 +131,18 @@ export class Poller {
         b.failures = res.status === "error" ? b.failures + 1 : 0;
         b.dueAt = this.#d.now() + pollWaitMs(this.#intervalMs(), b.failures);
         this.#running.delete(id);
+        // Once per outage: when the form failed NOTIFY_AFTER_FAILURES times in a row.
+        if (res.status === "error" && b.failures === NOTIFY_AFTER_FAILURES)
+          this.#d.notify({
+            key: `poll:${id}`,
+            subject: `LamaPoll-Abruf für „${f.title}“ schlägt fehl`,
+            text: [
+              `Die Anmeldungen des Formulars „${f.title}“ (Umfrage ${id}) konnten ${b.failures} Mal hintereinander nicht von LamaPoll abgerufen werden.`,
+              `Fehler: ${res.error}`,
+              "",
+              "lamamailer versucht es automatisch weiter. Häufige Ursachen: API-Schlüssel ungültig oder abgelaufen, LamaPoll nicht erreichbar.",
+            ].join("\n"),
+          });
         return res;
       });
     this.#running.set(id, p);

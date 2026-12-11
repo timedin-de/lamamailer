@@ -677,6 +677,7 @@ export function createApp(deps: AppDeps) {
     const attempts = int(text(req, "maxAttempts"), 1, 20);
     const cap = int(text(req, "perAddressCap"), 0, 1000);
     const siteUrl = text(req, "siteUrl");
+    const adminEmail = text(req, "adminEmail");
     if (!(rate >= 0.1 && rate <= 50))
       return renderSettings(res, 422, {
         error: "Mails pro Sekunde: 0,1 bis 50.",
@@ -693,11 +694,16 @@ export function createApp(deps: AppDeps) {
       return renderSettings(res, 422, {
         error: "Die Website-URL muss mit http:// oder https:// beginnen.",
       });
+    if (adminEmail && !validEmail(adminEmail))
+      return renderSettings(res, 422, {
+        error: "Ungültige Adresse für Fehler-Benachrichtigungen.",
+      });
     settings.update({
       ratePerSec: rate,
       maxAttempts: attempts,
       perAddressCap: cap,
       siteUrl,
+      adminEmail,
     });
     res.redirect(303, "/settings?msg=sending");
   });

@@ -588,8 +588,32 @@ test("sending rules are validated and saved", async () => {
   );
   const s = t.settings.get();
   assert.deepEqual(
-    [s.ratePerSec, s.maxAttempts, s.perAddressCap, s.siteUrl],
-    [2, 4, 0, "https://example.org"],
+    [s.ratePerSec, s.maxAttempts, s.perAddressCap, s.siteUrl, s.adminEmail],
+    [2, 4, 0, "https://example.org", ""],
+  );
+  await t.browser.post("/settings/sending", {
+    ratePerSec: "2",
+    maxAttempts: "4",
+    perAddressCap: "0",
+    siteUrl: "",
+    adminEmail: "admin@example.org",
+  });
+  assert.equal(t.settings.get().adminEmail, "admin@example.org");
+  assert.match(
+    (await t.browser.get("/settings")).html,
+    /name="adminEmail"[^>]*value="admin@example.org"/,
+  );
+  assert.equal(
+    (
+      await t.browser.post("/settings/sending", {
+        ratePerSec: "2",
+        maxAttempts: "4",
+        perAddressCap: "0",
+        siteUrl: "",
+        adminEmail: "kein-adresse",
+      })
+    ).status,
+    422,
   );
   assert.equal(
     (

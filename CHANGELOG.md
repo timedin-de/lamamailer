@@ -5,6 +5,15 @@ All notable changes to lamamailer are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-11
+
+### Added
+
+- _Einstellungen → Versand-Regeln_: optional _Fehler melden an_ address. It gets a mail when a confirmation mail
+  failed its second try (or its only one) and when a form's LamaPoll request failed twice in a row, at most once
+  an hour for mails and per form. The notice goes over the same SMTP server, so it cannot report that server being
+  down.
+
 ## [1.5.0] - 2026-12-04
 
 ### Added

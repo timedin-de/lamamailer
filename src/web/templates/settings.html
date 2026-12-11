@@ -178,6 +178,13 @@
           value="{{s.siteUrl}}"
           placeholder="https://"
       /></label>
+      <label
+        >Fehler melden an<span class="hint"
+          >Optional. Bekommt eine Mail, wenn eine Bestätigungsmail oder der
+          LamaPoll-Abruf zweimal fehlschlägt (höchstens stündlich). Geht über
+          den SMTP-Server oben.</span
+        ><input type="email" name="adminEmail" value="{{s.adminEmail}}"
+      /></label>
     </div>
     <div class="actions"><button>Speichern</button></div>
   </form>

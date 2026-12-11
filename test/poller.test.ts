@@ -10,6 +10,7 @@ import {
 } from "../src/lamapoll/poller.ts";
 import type { CsvRow, LamaQuestion } from "../src/core/types.ts";
 import type { ResultsOptions } from "../src/lamapoll/client.ts";
+import type { Notice } from "../src/mail/notifier.ts";
 import { tempDir } from "./helpers.ts";
 
 const T0 = Date.UTC(2026, 9, 7, 12, 0, 0); // 2026-10-07 12:00 UTC
@@ -100,13 +101,15 @@ function setup(
       return state.byPoll[pollId] ?? state.rows;
     },
   };
+  const notices: Notice[] = [];
   const poller = new Poller({
     store,
     settings,
     createSource: () => source,
+    notify: (n) => notices.push(n),
     now: () => state.now,
   });
-  return { store, settings, poller, calls, state };
+  return { store, settings, poller, calls, state, notices };
 }
 
 test("does nothing while paused or not fully configured", async () => {
@@ -430,6 +433,33 @@ test("pausing and resuming, or removing and re-adding, a form clears its backoff
       [[P, "ok"]],
     );
   }
+});
+
+test("the admin is notified once when a form failed twice in a row", async () => {
+  const t = setup();
+  t.state.failPoll = P;
+  const failTimes = async (n: number) => {
+    for (let i = 0; i < n; i++) {
+      t.state.now = Math.max(t.state.now, t.poller.nextDueMs());
+      await t.poller.pollDue();
+    }
+  };
+  await failTimes(1);
+  assert.equal(t.notices.length, 0);
+  await failTimes(1);
+  assert.equal(t.notices.length, 1);
+  const [n] = t.notices;
+  assert.equal(n.key, `poll:${P}`);
+  assert.match(n.subject, /Umfrage 42/);
+  assert.match(n.text, /poll 42 down/);
+  await failTimes(3); // still the same outage
+  assert.equal(t.notices.length, 1);
+
+  t.state.failPoll = 0; // recovers, then fails twice again: a new outage
+  await failTimes(1);
+  t.state.failPoll = P;
+  await failTimes(2);
+  assert.equal(t.notices.length, 2);
 });
 
 test("pollOnce does not start a second request for a form that is being polled", async () => {

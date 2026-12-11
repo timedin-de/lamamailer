@@ -47,6 +47,7 @@ src/lamapoll/questions.ts  decode answers via question definitions; field picker
 src/lamapoll/poller.ts     per started form: fetch -> decode -> queue; backoff per form
 src/mail/sender.ts         queue -> render (the row's form text) -> SMTP, retry/backoff | mailer.ts nodemailer wrapper
 src/mail/template.ts       placeholder engine + answers table | default-body.html default mail text
+src/mail/notifier.ts       admin notices on repeated failures (adminEmail), at most hourly per key, never throws
 src/web/app.ts             Express admin app: setup/login, dashboard, forms, mail templates, settings, account
 src/web/views.ts           prepares page data and renders src/web/templates/*.html (Handlebars, German UI)
 src/web/templates/         layout.html, one file per page, partials/ | static/style.css served at /static

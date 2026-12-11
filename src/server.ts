@@ -8,6 +8,7 @@ import { Settings } from "./core/settings.ts";
 import { Store } from "./core/store.ts";
 import { Poller } from "./lamapoll/poller.ts";
 import { createSmtpMailer } from "./mail/mailer.ts";
+import { Notifier, type Notice } from "./mail/notifier.ts";
 import { Sender } from "./mail/sender.ts";
 import { createApp } from "./web/app.ts";
 
@@ -23,12 +24,11 @@ const store = new Store(dbPath);
 chmodSync(dbPath, 0o600); // the file holds the API key and the SMTP password
 
 const settings = new Settings(store);
-const poller = new Poller({ store, settings });
-const sender = new Sender({
-  store,
-  settings,
-  getMailer: () => createSmtpMailer(settings.get()),
-});
+const getMailer = () => createSmtpMailer(settings.get());
+const notifier = new Notifier({ settings, getMailer });
+const notify = (n: Notice) => void notifier.notify(n); // never throws
+const poller = new Poller({ store, settings, notify });
+const sender = new Sender({ store, settings, getMailer, notify });
 const { app, setupToken } = createApp({
   store,
   settings,

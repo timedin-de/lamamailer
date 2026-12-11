@@ -10,6 +10,7 @@ import {
 } from "../src/core/settings.ts";
 import { Sender, backoffMs } from "../src/mail/sender.ts";
 import type { Mailer, OutgoingMail } from "../src/mail/mailer.ts";
+import type { Notice } from "../src/mail/notifier.ts";
 import { tempDir } from "./helpers.ts";
 
 const T0 = 1_800_000_000_000;
@@ -50,10 +51,12 @@ function setup(
   });
   const mailer = new FakeMailer();
   const clock = { now: T0 };
+  const notices: Notice[] = [];
   const sender = new Sender({
     store,
     settings,
     getMailer: () => mailer,
+    notify: (n) => notices.push(n),
     now: () => clock.now,
   });
   const add = (
@@ -85,7 +88,7 @@ function setup(
     );
   const status = (key: string) =>
     store.list("", 100).find((r) => r.key === key)!;
-  return { store, settings, mailer, clock, sender, add, status };
+  return { store, settings, mailer, clock, sender, add, status, notices };
 }
 
 test("idle when the queue is empty or the form is paused", async () => {
@@ -228,6 +231,36 @@ test("a form with a chosen template uses it, the others the default; a paused fo
     t.mailer.sent.map((m) => m.to),
     ["a@x.de", "b@x.de", "d@x.de"],
   );
+});
+
+test("the admin is notified when a mail failed its second try, not the first", async () => {
+  const t = setup({ maxAttempts: 5 });
+  t.mailer.failures = [new Error("451 busy"), new Error("550 no such user")];
+  t.add("id:1", "a@x.de");
+  await t.sender.sendNext();
+  assert.equal(t.notices.length, 0);
+  t.clock.now += 60_000;
+  await t.sender.sendNext();
+  assert.equal(t.notices.length, 1);
+  const [n] = t.notices;
+  assert.equal(n.key, "mail");
+  assert.match(n.subject, /nicht gesendet/);
+  assert.match(n.text, /a@x\.de/);
+  assert.match(n.text, /Form/); // the form's name
+  assert.match(n.text, /550 no such user/);
+  assert.match(n.text, /2 von 5/);
+  t.clock.now += 120_000;
+  await t.sender.sendNext(); // third try succeeds: no further notice
+  assert.equal(t.notices.length, 1);
+});
+
+test("with one try per mail, its failure notifies right away", async () => {
+  const t = setup({ maxAttempts: 1 });
+  t.mailer.failures = [new Error("550 no such user")];
+  t.add("id:1", "a@x.de");
+  await t.sender.sendNext();
+  assert.equal(t.status("id:1").status, "failed");
+  assert.equal(t.notices.length, 1);
 });
 
 test("backoff doubles from 30s and caps at 30 minutes", () => {

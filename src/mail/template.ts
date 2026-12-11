@@ -43,7 +43,7 @@ export const SAMPLE_CONTEXT: MailContext = {
   fields: {},
 };
 
-const escapeHtml = (s: string): string =>
+export const escapeHtml = (s: string): string =>
   s
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")

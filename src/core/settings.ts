@@ -58,6 +58,7 @@ export interface SettingsData {
   ratePerSec: number;
   maxAttempts: number;
   perAddressCap: number; // max mails per address per hour (over all forms), 0 = unlimited
+  adminEmail: string; // gets a notice when mails or polls keep failing (see notifier.ts), "" = none
 }
 
 export const DEFAULTS: SettingsData = {
@@ -85,6 +86,7 @@ export const DEFAULTS: SettingsData = {
   ratePerSec: 5,
   maxAttempts: 5,
   perAddressCap: 5,
+  adminEmail: "",
 };
 
 const templateById = (s: SettingsData, id: number | null) =>
