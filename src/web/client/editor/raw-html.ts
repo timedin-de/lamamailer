@@ -37,8 +37,9 @@ const tagOf = (html: string) =>
 /**
  * For showing in the admin page (a vetted sanitizer: no scripts, embeds, event handlers or unsafe URLs). <style>
  * is dropped too: shown here it would restyle the whole admin page (scoped-css.ts applies mail CSS safely).
+ * null if DOMPurify cannot parse it.
  */
-function safeFragment(html: string): DocumentFragment {
+function safeFragment(html: string): DocumentFragment | null {
   return DOMPurify.sanitize(html, {
     RETURN_DOM_FRAGMENT: true,
     FORBID_TAGS: ["style", "form"],
@@ -86,9 +87,11 @@ const rawNode = (
         dom.contentEditable = "false";
         dom.title =
           "Wird unverändert übernommen. Bearbeiten unter „HTML bearbeiten“.";
-        if (RENDERED.has(tag)) {
+        // not parsable: shown as its label, like the elements without a look
+        const view = RENDERED.has(tag) ? safeFragment(html) : null;
+        if (view) {
           dom.className = inline ? "raw-view raw-inline" : "raw-view raw-block";
-          dom.append(safeFragment(html));
+          dom.append(view);
         } else {
           dom.className = inline ? "raw raw-inline" : "raw raw-block";
           dom.textContent = names[tag] ?? "HTML";
